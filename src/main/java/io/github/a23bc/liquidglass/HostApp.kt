@@ -1,4 +1,4 @@
-package io.github.liuran001.mmliquidglass
+package io.github.a23bc.liquidglass
 
 /**
  * Everything that differs between the apps this module can dress up.

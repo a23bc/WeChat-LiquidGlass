@@ -1,4 +1,4 @@
-package io.github.liuran001.mmliquidglass
+package io.github.a23bc.liquidglass
 
 import android.app.Activity
 import android.app.Instrumentation

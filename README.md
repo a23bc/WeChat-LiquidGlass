@@ -33,9 +33,9 @@ Hook Instrumentation.callActivityOnResume
             └─ 液滴层 ComposeView（跟随选中项，可拖拽，重放一份 1.1 倍标签行副本）
 ```
 
-两层 Compose 由 [`GlasmioOverlay`](src/main/java/io/github/liuran001/mmliquidglass/GlasmioOverlay.kt) 喂料：Glasmio 的 `rememberCanvasBackdrop` 以 `ViewGroup.drawChild` 显示列表重放，将真实原生视图（页面、标签行）画入玻璃采样源，玻璃折射的即屏幕上真实像素。Kotlin 钩子层（Installer / TabBarBridge / HostApp）仅负责定位、迁移、主题探测与弹簧物理；全部视觉（材质、折射、高光、阴影、液滴透镜）交由 Glasmio。
+两层 Compose 由 [`GlasmioOverlay`](src/main/java/io/github/a23bc/liquidglass/GlasmioOverlay.kt) 喂料：Glasmio 的 `rememberCanvasBackdrop` 以 `ViewGroup.drawChild` 显示列表重放，将真实原生视图（页面、标签行）画入玻璃采样源，玻璃折射的即屏幕上真实像素。Kotlin 钩子层（Installer / TabBarBridge / HostApp）仅负责定位、迁移、主题探测与弹簧物理；全部视觉（材质、折射、高光、阴影、液滴透镜）交由 Glasmio。
 
-应用相关差异集中于 [`HostApp`](src/main/java/io/github/liuran001/mmliquidglass/HostApp.kt)：
+应用相关差异集中于 [`HostApp`](src/main/java/io/github/a23bc/liquidglass/HostApp.kt)：
 
 | | 微信 | QQ |
 |---|---|---|

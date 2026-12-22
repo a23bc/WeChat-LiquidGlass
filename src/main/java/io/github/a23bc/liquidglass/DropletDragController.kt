@@ -1,4 +1,4 @@
-package io.github.liuran001.mmliquidglass
+package io.github.a23bc.liquidglass
 
 import android.view.Choreographer
 import androidx.compose.animation.core.EaseOut

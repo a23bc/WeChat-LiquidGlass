@@ -14,12 +14,12 @@ val glasmioVersion = "0.1.7"
 val moduleVersion = "0.3.0"
 
 android {
-    namespace = "io.github.liuran001.mmliquidglass"
+    namespace = "io.github.a23bc.liquidglass"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "io.github.liuran001.mmliquidglass"
+        applicationId = "io.github.a23bc.liquidglass"
         // Glasmio requires Android 12+; the module used to reach down to 26.
         minSdk = 31
         targetSdk = 37
