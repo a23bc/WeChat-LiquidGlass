@@ -1,6 +1,7 @@
 package io.github.liuran001.mmliquidglass
 
 import android.view.Choreographer
+import androidx.compose.animation.core.EaseOut
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -531,14 +532,20 @@ class DropletDragController(
         } else {
             logNonFinite("barScale", barScale)
         }
-        // GlassBottomBar.kt:678-691: the platter (whole bar, glass and droplet
-        // included) translates with the finger during a lens drag and settles
-        // back to 0 via settlePlatter on release.
+        // GlassBottomBar.kt:681-683: the platter does NOT ride the finger 1:1;
+        // the raw offset is normalized by the bar width, clamped to +/-1, and
+        // mapped through the 4dp content inset with an EaseOut curve -- the bar
+        // only nudges slightly while the lens drags, settling back to 0.
         val ox = mPlatterOffset.value
-        if (ox.isFinite()) {
-            host.translationX = ox
+        val fraction = clamp(ox / max(1f, mState.barWidth.value), -1f, 1f)
+        // fraction.sign: the ease term vanishes at 0, so the zero case may take
+        // either side without changing the result.
+        val sign = if (fraction >= 0f) 1f else -1f
+        val platterTx = PLATTER_FOLLOW_DP * mDensity * sign * EaseOut.transform(abs(fraction))
+        if (platterTx.isFinite()) {
+            host.translationX = platterTx
         } else {
-            logNonFinite("platterOffsetX", ox)
+            logNonFinite("platterOffsetX", platterTx)
         }
     }
 
@@ -624,6 +631,9 @@ class DropletDragController(
     companion object {
         /** Glasmio bar press puff lift, in dp (the 58dp-bar expansion of GlassBottomBar.kt:304-323). */
         private val BAR_LIFT_DP = 14.55f
+        /** GlassBottomBar.kt:164/511/683: the drag-follow magnitude is the
+         *  content inset (4dp), eased -- not the raw finger displacement. */
+        private val PLATTER_FOLLOW_DP = 4f
         /** GlassBottomBar.kt:548 settlePlatter spring(1f, 300f, 0.5f): damping 1,
          *  stiffness 300 -> omega = sqrt(300), response = 2*pi/omega ~= 0.363s. */
         private val PLATTER_SETTLE = LiquidMenuSpringSpec(1f, 0.363f)
