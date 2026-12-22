@@ -90,7 +90,7 @@ class LiquidGlassHostLayout(
         state.dark.value = mDarkMode
     }
 
-    fun setupShadow(density: Float, night: Boolean) {
+    fun setupShadow(density: Float) {
         mShadowPad = (density * 14f).roundToInt()
         setPadding(mShadowPad, mShadowPad, mShadowPad, mShadowPad)
     }

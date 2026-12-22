@@ -288,7 +288,7 @@ class LiquidGlassInstaller private constructor() {
             // The shadow is drawn inside the host's own padding — setElevation never
             // renders anything in this view tree — so the host is inflated by that
             // much and pulled back down by the same amount.
-            host.setupShadow(density, isNight(ctx))
+            host.setupShadow(density)
             val shadowPad = host.shadowPad()
 
             val geometry = TabGeometrySnapshot(tabView, tabRow)
@@ -1122,107 +1122,6 @@ class LiquidGlassInstaller private constructor() {
         }
 
         /**
-         * Replaces the app's equal-weight tab columns with fixed, content-sized ones.
-         *
-         * <p>Both apps give each tab {@code LinearLayout.LayoutParams(0, h, weight=1)}
-         * — WeChat in its own layout, QQ by way of {@code TabWidget.addView} — which
-         * only makes sense when the bar spans the screen. For a floating pill the
-         * width has to come from the content instead, mirroring KernelSU, where the
-         * row is {@code IntrinsicSize.Min} and every tab shares the widest column's
-         * width.
-         */
-        private fun hugContentWidth(tabRow: ViewGroup?, density: Float): Int {
-            if (tabRow == null || tabRow.getChildCount() == 0) {
-                return 0
-            }
-            val iconOnly = isQqIconOnlyRow(tabRow)
-            applyQqIconOnlyAlignment(tabRow, iconOnly, density)
-            val childCount = tabRow.getChildCount()
-            var count = 0
-            val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            var measured = 0
-            var leaf = 0
-            var slot = 0
-            for (i in 0 until childCount) {
-                val tab = tabRow.getChildAt(i)
-                if (tab.getVisibility() == View.GONE) {
-                    continue
-                }
-                count++
-                tab.measure(unspecified, unspecified)
-                measured = max(measured, tab.getMeasuredWidth())
-                leaf = max(leaf, leafContentWidth(tab))
-                slot = max(slot, tab.getWidth())
-            }
-            if (count == 0) {
-                return 0
-            }
-            // An unbounded measure that comes back wider than the column the tab is
-            // already laid out in has not measured content at all — it has fallen
-            // over. QQ reads 737px for a 305px column, because measuring a
-            // MATCH_PARENT child against UNSPECIFIED is undefined and its
-            // RelativeLayout answers with something unrelated. WeChat's 105px for
-            // the same 305px column is a real content width and is kept.
-            if (slot > 0 && measured > slot) {
-                LiquidGlassModule.log(android.util.Log.INFO,
-                        "unbounded measure returned " + measured + " for a " + slot
-                                + "px column; using the leaf width instead")
-                measured = 0
-            }
-            // Whichever reads wider. Each can come back short on its own — the
-            // measure when the layout will not measure unbounded, the leaves when
-            // the widest thing in the tab sizes itself to the column — so the
-            // maximum is the one that holds for both apps.
-            // In QAuxiliary's icon-only mode the MATCH_PARENT icon is the only real
-            // content. Its view width is the old full-screen slot rather than the
-            // 29dp glyph it draws, while badges are incidental and must not make the
-            // pill grow and shrink with unread counts. Use a stable 24dp content
-            // basis, which together with the normal 32dp breathing room gives each
-            // icon a 56dp touch column.
-            val widest = if (iconOnly) (density * 24f).roundToInt() else max(measured, leaf)
-            if (widest <= 0) {
-                return 0
-            }
-            // WeChat's labels are narrower than KernelSU's, so hugging them exactly
-            // gives a cramped 46%-wide bar. Matching KernelSU's proportions means
-            // giving each column the same generous breathing room it uses (~32dp per
-            // side), then capping so the pill still clears the screen edges.
-            val pad = (density * 4f).roundToInt()
-            var tabWidth = widest + (density * 32f).roundToInt()
-            val screen = tabRow.getResources().getDisplayMetrics().widthPixels
-            val maxTotal = screen - (density * 24f).roundToInt()
-            if (tabWidth * count + pad * 2 > maxTotal) {
-                tabWidth = (maxTotal - pad * 2) / count
-            }
-            for (i in 0 until childCount) {
-                val tab = tabRow.getChildAt(i)
-                if (tab.getVisibility() == View.GONE) {
-                    continue
-                }
-                val lp = tab.getLayoutParams()
-                if (lp == null) {
-                    continue
-                }
-                lp.width = tabWidth
-                if (lp is android.widget.LinearLayout.LayoutParams) {
-                    lp.weight = 0f
-                }
-                tab.setLayoutParams(lp)
-            }
-            // Horizontal inset only: the bar's height is WeChat's own and adding
-            // vertical padding pushes the tabs out through the bottom of the pill.
-            tabRow.setPadding(pad, 0, pad, 0)
-            val total = tabWidth * count + pad * 2
-            LiquidGlassModule.log(android.util.Log.INFO,
-                    "tab row hugged: content=" + widest
-                            + " (measured=" + measured + " leaf=" + leaf + ")"
-                            + " mode=" + (if (iconOnly) "icon-only" else "title")
-                            + " tabWidth=" + tabWidth
-                            + " total=" + total + " screen=" + screen)
-            return total
-        }
-
-        /**
          * Keeps the glass and shadow travelling with WeChat's own bar.
          *
          * <p>WeChat slides the bar out of the way with {@code translationY} — that is
@@ -1245,6 +1144,9 @@ class LiquidGlassInstaller private constructor() {
             // Undo the offset this very method applied, so the reference stays put.
             val pillTop = sLoc[1] - host.getTranslationY() + host.getPaddingTop()
             val root = host.getRootView()
+            if (root == null || root.getHeight() <= 0) {
+                return 0f
+            }
             root.getLocationOnScreen(sLoc)
             val need = sLoc[1] + root.getHeight() - pillTop
             return max(0f, need / travel - 1f)

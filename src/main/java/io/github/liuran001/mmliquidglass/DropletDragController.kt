@@ -147,7 +147,6 @@ class DropletDragController(
             mWidth.reset(widthOf(tabAt(row, selectedIndex(row))))
         }
         mLift.reset(0f)
-        mReleaseWasRequested = false
         resetFlex()
         publish()
     }
@@ -427,6 +426,11 @@ class DropletDragController(
     }
 
     private fun resetFlex() {
+        // The re-seed source must itself be finite: a poisoned centre would
+        // re-contaminate the low-pass series on the very next frame.
+        if (!mCenter.value.isFinite()) {
+            mCenter.reset(mTargetCenter)
+        }
         mFilteredPosition = mCenter.value / mDensity
         mFilteredVelocity = 0f
         mFilteredAcceleration = 0f
