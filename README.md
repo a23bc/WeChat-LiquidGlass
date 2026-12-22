@@ -41,11 +41,11 @@ Hook Instrumentation.callActivityOnResume
 
 两层 Compose 由 [`GlasmioOverlay`](src/main/java/io/github/liuran001/mmliquidglass/GlasmioOverlay.kt)
 喂料：Glasmio 的 `rememberCanvasBackdrop` 用 `ViewGroup.drawChild` 显示列表重放，把真实
-的原生视图（页面、标签行）画进玻璃的采样源——玻璃折射的就是屏幕上真实的像素。Java 钩子层
+的原生视图（页面、标签行）画进玻璃的采样源——玻璃折射的就是屏幕上真实的像素。Kotlin 钩子层
 （Installer / TabBarBridge / HostApp）只负责定位、搬家、主题探测与弹簧物理；全部视觉
 （材质、折射、高光、阴影、液滴透镜）都交给 Glasmio。
 
-应用相关的部分全在 [`HostApp`](src/main/java/io/github/liuran001/mmliquidglass/HostApp.java) 里：
+应用相关的部分全在 [`HostApp`](src/main/java/io/github/liuran001/mmliquidglass/HostApp.kt) 里：
 
 | | 微信 | QQ |
 |---|---|---|
