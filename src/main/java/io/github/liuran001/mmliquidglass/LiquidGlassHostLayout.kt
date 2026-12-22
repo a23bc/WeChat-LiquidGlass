@@ -148,10 +148,25 @@ class LiquidGlassHostLayout(
         }
     }
 
+    /** True when the event point lies on the glass surface itself. */
+    private fun onGlassSurface(ev: android.view.MotionEvent): Boolean {
+        val pad = shadowPad()
+        return ev.x >= pad && ev.x <= getWidth() - pad
+                && ev.y >= pad && ev.y <= getHeight() - pad
+    }
+
     override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
         if (LiquidGlassInstaller.isBarHidden()) {
             // Bar left the screen in the app's own exit: stay out of touches
             // so the surface underneath (mini-program page) gets them.
+            return false
+        }
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && !onGlassSurface(ev)) {
+            // The down point is on the shadow padding or beside the capsule --
+            // outside the glass surface, where the host app's own content (the
+            // fold band row hugging the pill top) may live. Pressing an
+            // invisible bar there reads as a ghost reaction; let the event
+            // fall through to the view beneath instead.
             return false
         }
         protectGestureFromAncestors(ev)
@@ -168,6 +183,11 @@ class LiquidGlassHostLayout(
 
     override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
         if (LiquidGlassInstaller.isBarHidden()) {
+            return false
+        }
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && !onGlassSurface(ev)) {
+            // See onInterceptTouchEvent: downs outside the glass surface pass
+            // through instead of pressing the bar.
             return false
         }
         protectGestureFromAncestors(ev)
