@@ -1,6 +1,6 @@
 # LSPosed instantiates the module entry reflectively, by the class name
 # listed in META-INF/xposed/java_init.list.
--keep class io.github.liuran001.mmliquidglass.LiquidGlassModule { *; }
+-keep class io.github.a23bc.liquidglass.LiquidGlassModule { *; }
 
 # GlasmioOverlay reaches ViewTreeLifecycleOwner reflectively when the host
 # app's view tree carries no lifecycle owner of its own.

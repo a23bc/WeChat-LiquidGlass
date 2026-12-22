@@ -105,7 +105,26 @@ val injectXposedMetadata = tasks.register("injectXposedMetadata") {
             ?: throw GradleException("packageRelease produced no APK under ${moduleApkDir.get()}")
         val metaDir = layout.projectDirectory.dir("META-INF/xposed").asFile
         out.parentFile.mkdirs()
+        // R8 strips reflectively-loaded entry classes when no keep rule
+        // protects them; the defect only surfaces at runtime as a host
+        // ClassNotFoundException. Assert the java_init.list entry class is
+        // present in the packaged dex before injecting metadata.
+        val entryClass = metaDir.resolve("java_init.list").readLines()
+            .firstOrNull { it.isNotBlank() }
+            ?: throw GradleException("META-INF/xposed/java_init.list has no entry class")
+        val descriptor = "L" + entryClass.replace('.', '/') + ";"
         ZipFile(srcApk).use { zip ->
+            val dexHasEntry = zip.entries().asSequence()
+                .filter { it.name.startsWith("classes") && it.name.endsWith(".dex") }
+                .any { e ->
+                    zip.getInputStream(e).use { it.readBytes() }
+                        .toString(Charsets.ISO_8859_1).contains(descriptor)
+                }
+            if (!dexHasEntry) {
+                throw GradleException(
+                    "R8 stripped the module entry class $entryClass from the packaged dex; " +
+                        "check the -keep rule for the current package")
+            }
             out.outputStream().use { fos ->
                 ZipOutputStream(fos).use { zos ->
                     zip.entries().asSequence()
