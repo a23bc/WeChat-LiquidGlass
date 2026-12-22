@@ -60,8 +60,13 @@ class DropletDragController(
     private var mTracking = false
     private var mDragFingerStartX = 0f
     private var mDragStartY = 0f
-    private var mDragCenterStart = 0f
-    private var mDragWidth = 0f
+    /** GlassBottomBar.kt:565 touchAnchor: finger offset from the lens centre,
+     *  as a fraction of the touched tab's width, clamped to +/-0.5. */
+    private var mDragAnchor = 0f
+    private var mDragStartRowX = 0f
+    /** GlassBottomBar.kt:536 offsetAnimation: the bar rides the finger during
+     *  a lens drag (snapTo displacement) and settles back to 0 on release. */
+    private val mPlatterOffset = LiquidMenuSpring(0.5f, 2f)
 
     private var mDragging = false
     private var mReleasePending = false
@@ -205,6 +210,20 @@ class DropletDragController(
                 // and the bar puff share this press.
                 if (mState.dropletVisible.value) {
                     press()
+                    // NavigationTabMotion.kt:105-108 + GlassBottomBar.kt:558-566:
+                    // down anchors the finger (touchAnchor, clamped +/-0.5 of the
+                    // tab width) and glides the lens to the pressed tab on the
+                    // resting spring — the lens moves before any drag starts.
+                    val row = mTabRowRef.get()
+                    if (row != null && tabCount(row) > 0) {
+                        val rowX = fingerRowX(ev)
+                        mDragStartRowX = rowX
+                        val pressed = indexAt(row, rowX)
+                        val center = centerOf(tabAt(row, pressed))
+                        val width = widthOf(tabAt(row, pressed))
+                        mDragAnchor = clamp((rowX - center) / width, -0.5f, 0.5f)
+                        moveTo(center, width, false)
+                    }
                     schedule()
                 }
                 false
@@ -219,17 +238,9 @@ class DropletDragController(
                 val dx = ev.x - mDragFingerStartX
                 val dy = ev.y - mDragStartY
                 if (abs(dx) > mTouchSlop && abs(dx) > abs(dy)) {
+                    // NavigationTabMotion.kt:105-108 fires onDragStarted at down,
+                    // not at slop; the per-event onDrag math lives in onTouch.
                     mDragging = true
-                    // NavigationTabMotion onDragStarted: press, then move to the
-                    // pressed tab in tracking mode.
-                    press()
-                    val row = mTabRowRef.get()
-                    if (row != null && tabCount(row) > 0) {
-                        val pressed = indexAt(row, fingerRowX(ev))
-                        mDragCenterStart = centerOf(tabAt(row, pressed))
-                        mDragWidth = widthOf(tabAt(row, pressed))
-                        moveTo(mDragCenterStart, mDragWidth, true)
-                    }
                     schedule()
                     true
                 } else {
@@ -253,22 +264,43 @@ class DropletDragController(
         }
         return when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
+                // GlassBottomBar.kt:588-597 onDrag: centre = finger - anchor*tab
+                // width (the grabbed column, re-derived per event), tracking
+                // spring; the platter snaps to displacement = finger - down.
+                val rowX = fingerRowX(ev)
+                val pressed = indexAt(row, rowX)
+                val width = widthOf(tabAt(row, pressed))
                 val first = centerOf(tabAt(row, 0))
                 val last = centerOf(tabAt(row, tabCount(row) - 1))
-                val target = clamp(fingerRowX(ev), first, last)
-                moveTo(target, mDragWidth, true)
+                val center = clamp(rowX - mDragAnchor * width, first, last)
+                moveTo(center, width, true)
+                mPlatterOffset.reset(rowX - mDragStartRowX)
                 schedule()
                 true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val index = nearestIndex(row, mCenter.value)
+            MotionEvent.ACTION_UP -> {
+                // GlassBottomBar.kt:568-581 onDragStopped: the target is the tab
+                // under the release point (not the lagging spring centre), on the
+                // resting spring; the platter settles back to zero.
+                val index = indexAt(row, fingerRowX(ev))
                 moveTo(centerOf(tabAt(row, index)), widthOf(tabAt(row, index)), false)
                 mDragging = false
                 release()
+                mPlatterOffset.target(0f, PLATTER_SETTLE)
                 val tab = tabAt(row, index)
                 if (tab != null && !tab.isSelected) {
                     tab.performClick()
                 }
+                true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                // NavigationTabMotion.kt:152-157 cancelDrag: return to the
+                // selected tab and settle; no click is committed.
+                val sel = selectedIndex(row)
+                moveTo(centerOf(tabAt(row, sel)), widthOf(tabAt(row, sel)), false)
+                mDragging = false
+                release()
+                mPlatterOffset.target(0f, PLATTER_SETTLE)
                 true
             }
             else -> {
@@ -316,6 +348,7 @@ class DropletDragController(
                 || (mReleaseWasRequested && mLiftedFor < MINIMUM_LIFT_SECONDS)
                 || mMovementPending || !mHorizontalFlex.isSettled
                 || !mVerticalFlex.isSettled || !mFlexDrift.isSettled
+                || !mPlatterOffset.isSettled
     }
 
     private fun onFrame(frameNs: Long) {
@@ -498,6 +531,15 @@ class DropletDragController(
         } else {
             logNonFinite("barScale", barScale)
         }
+        // GlassBottomBar.kt:678-691: the platter (whole bar, glass and droplet
+        // included) translates with the finger during a lens drag and settles
+        // back to 0 via settlePlatter on release.
+        val ox = mPlatterOffset.value
+        if (ox.isFinite()) {
+            host.translationX = ox
+        } else {
+            logNonFinite("platterOffsetX", ox)
+        }
     }
 
     /* ---------------- geometry ---------------- */
@@ -582,6 +624,9 @@ class DropletDragController(
     companion object {
         /** Glasmio bar press puff lift, in dp (the 58dp-bar expansion of GlassBottomBar.kt:304-323). */
         private val BAR_LIFT_DP = 14.55f
+        /** GlassBottomBar.kt:548 settlePlatter spring(1f, 300f, 0.5f): damping 1,
+         *  stiffness 300 -> omega = sqrt(300), response = 2*pi/omega ~= 0.363s. */
+        private val PLATTER_SETTLE = LiquidMenuSpringSpec(1f, 0.363f)
 
         // NavigationTabMotion.kt:336-345.
         private val TRACKING_CENTER = LiquidMenuSpringSpec(0.85f, 0.20f)
