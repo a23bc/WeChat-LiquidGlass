@@ -472,7 +472,7 @@ private fun PillGlass(
         // Glasmio's navigation surface: a true capsule tinted with the theme
         // container colour and the library's own inner shadows / shadow lift,
         // exactly as GlassBottomBar composes it. No hand-rolled radius or
-        // KernelSU drop-shadow.
+        // drop-shadow.
         Box(
             Modifier
                 .fillMaxSize()
@@ -545,7 +545,7 @@ private fun DropletGlass(
         val marginPx = with(density) { SAMPLE_MARGIN_DP.dp.toPx() }
         // Glasmio grows the lens additively on lift (+16dp per axis, centred,
         // GlassControls.kt:105-115) so at full lift it is taller than the 58dp
-        // bar. No KernelSU 1.39 multiplier: that was the "too big" bug.
+        // bar. No legacy 1.39 multiplier: that was the "too big" bug.
         val addPx = with(density) { 16f.dp.toPx() } * liftProgress
         // Horizontal clearance: the bar surface puffs outward on press
         // (panelPressScale about the bar centre), which at edge tabs pulls the

@@ -16,7 +16,7 @@ import kotlin.math.min
 /**
  * Press/drag behaviour for the droplet: a port of Glasmio's internal
  * {@code NavigationTabMotion} (glasmio-ui) onto this module's Choreographer
- * frame loop, replacing the former KernelSU {@code DampedDragAnimation} port.
+ * frame loop.
  *
  * <p>All motion primitives are Glasmio's: {@link LiquidMenuSpring} closed-form
  * damped oscillators for centre/width/lift/puff/flex; the NavigationTabMotion

@@ -436,7 +436,7 @@ class LiquidGlassInstaller private constructor() {
             val tabRow = TabBarBridge.findTabRow(tabView)
             val barHeight = contentBarHeight(tabRow, tabView.getHeight() - navReserve)
 
-            // KernelSU's floating bar is width(IntrinsicSize.Min) — it hugs its tabs
+            // The floating bar is width(IntrinsicSize.Min) — it hugs its tabs
             // and floats centred, rather than stretching edge to edge. The width has
             // to be resolved up front and pinned: leaving the host WRAP_CONTENT makes
             // the MATCH_PARENT glass layer measure to zero and vanish.
@@ -1940,7 +1940,7 @@ class LiquidGlassInstaller private constructor() {
                         sLastIndex = sel
                         syncDropletSize(sel)
                         if (sDrag != null) {
-                            // KernelSU animates programmatic switches the same way as
+                            // Programmatic switches animate the same way as
                             // drags: press, travel, release.
                             sDrag!!.animateToIndex(sel, first)
                         }

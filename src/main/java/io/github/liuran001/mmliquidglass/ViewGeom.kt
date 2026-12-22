@@ -7,7 +7,7 @@ import kotlin.math.abs
 /**
  * Geometry helpers for views that are drawn while an ancestor is scaled.
  *
- * <p>Pressing the droplet grows the whole bar (KernelSU's {@code layerBlock}),
+ * <p>Pressing the droplet grows the whole bar (the scaled layer-block growth),
  * which puts both glass panels inside a scaled graphics layer. Their shaders
  * work in unscaled local coordinates, so anything that samples the screen has to
  * ask for positions and scale factors that ignore that transform — otherwise the

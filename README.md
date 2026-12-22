@@ -7,7 +7,6 @@
 - 🫧 **Glasmio 玻璃材质**：底栏玻璃不再手写 AGSL——背景采样、模糊、折射、边缘色散、
   高光、阴影全部走 Glasmio 的导航玻璃材质配方（pinned `0.1.7`，跟随其 iOS 材质还原）
 - 💧 **玻璃滴选中动效**：切换标签时液滴滑动、回弹；**支持横向拖拽切换**，跟手拉伸、松手吸附
-  （五条弹簧参数仍照搬 KernelSU）
 - 🎯 **原生功能完整保留**：图标、红点、未读数、图标渐变、长按菜单全部仍走应用自己的实现——
   原生底栏保持在玻璃层之上并且可交互
 - 🔍 **背景实时跟随**：玻璃折射的是当前页面的真实内容，切页即变
@@ -106,7 +105,7 @@ GlassBottomBar.kt:438-441）；静止是不透明磨砂体（`liftedContent=null
 ### 动画
 
 运动弹簧与形变全部用 Glasmio 的实现（库内 `LiquidMenuSpring` 闭式阻尼振子 +
-`NavigationTabMotion` / `IosLoupeMotion` 参数），KernelSU 移植已删除：
+`NavigationTabMotion` / `IosLoupeMotion` 参数）：
 
 | 弹簧 | 阻尼比 / 响应（规范出处） | 驱动 |
 |---|---|---|
@@ -128,7 +127,6 @@ flex 拉伸由加速度驱动（匀速不形变），越界走 UIKit 软钳制 t
 
 - [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio) — Apache-2.0，导航玻璃材质与交互渲染（固定 v0.1.7）
 - [sjtt2/HeyBox-LiquidGlass](https://github.com/sjtt2/HeyBox-LiquidGlass) — MIT，本项目的灵感来源
-- [tiann/KernelSU](https://github.com/tiann/KernelSU) — 拖拽形变的速度曲线参考其 `FloatingBottomBar`
 - [libxposed/api](https://github.com/libxposed/api) — Apache-2.0
 
 ## 📄 License
