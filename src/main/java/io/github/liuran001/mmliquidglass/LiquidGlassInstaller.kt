@@ -137,7 +137,16 @@ class LiquidGlassInstaller private constructor() {
                         val plo = IntArray(2)
                         pv.getLocationOnScreen(plo)
                         val bottom = plo[1] - rootY + pv.getHeight()
-                        if (bottom > pillTop) {
+                        // Validate the match before writing anything: the fold
+                        // overlay floats under the full-screen root, while list
+                        // rows and expand-state headers that share the label
+                        // text live inside a scroller. Translating one of those
+                        // would shift list geometry (user-visible corruption),
+                        // so reject and let the caller keep searching.
+                        val plausible = pv.getHeight() in 100..400
+                                && pv.isShown
+                                && !insideScroller(pv, 4)
+                        if (plausible && bottom > pillTop) {
                             return pv
                         }
                         return null
@@ -155,6 +164,21 @@ class LiquidGlassInstaller private constructor() {
                 }
             }
             return null
+        }
+
+        private fun insideScroller(v: View, levels: Int): Boolean {
+            var p: View? = v.parent as? View
+            var i = 0
+            while (p != null && i < levels) {
+                val name = p.javaClass.name
+                if (name.contains("RecyclerView") || name.contains("ListView")
+                        || name.contains("ScrollView")) {
+                    return true
+                }
+                p = p.parent as? View
+                i++
+            }
+            return false
         }
 
         /** Scratch for on-screen positions; every use is on the UI thread. */
@@ -1670,6 +1694,11 @@ class LiquidGlassInstaller private constructor() {
                 if (host != sHostRef.get() || !host.isAttachedToWindow()) {
                     return@addOnPreDrawListener true
                 }
+                // Fold guard upkeep requests the throttle before any of the
+                // maintenance below: a busy frame returns early here, and
+                // scrolling returns early every frame, which would otherwise
+                // silence the guard for the whole scroll.
+                sFoldGuardThrottle.request()
                 // First, and on its own: anything below must not be able to stop the
                 // navigation bar being held clear.
                 try {
@@ -1697,7 +1726,6 @@ class LiquidGlassInstaller private constructor() {
                     // over the content it is scrolling.
                     maintainScrollerPadding()
                     sPageExtent.request()
-                    sFoldGuardThrottle.request()
                     maintainDropletGeometry()
                     val tabRow = sTabRowRef.get()
                     val sel = visibleTabSelection(tabRow)
