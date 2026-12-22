@@ -1096,10 +1096,22 @@ class LiquidGlassInstaller private constructor() {
             toggle.getLocationOnScreen(loc)
             val bottom = (loc[1] - rootLoc[1] + toggle.getHeight()).toFloat()
             val cross = bottom - pillTop
-            val desired = pillTop - (bottom - toggle.translationY)
-            val uncorrected = abs(toggle.translationY - desired) > 0.5f
+            val oldTy = toggle.translationY
+            val desired = pillTop - (bottom - oldTy)
+            val uncorrected = abs(oldTy - desired) > 0.5f
+            // WeChat's hold phase resets translationY once at its start (it
+            // overwrites per pass only while scrolling; static passes leave it
+            // alone, which is why the static frames are byte-identical). The
+            // 200ms throttle would let the whole hold show; answering in this
+            // same pre-draw pass collapses the visible sink to one frame.
+            var crossNow = cross
+            if (uncorrected && cross > 0f) {
+                toggle.translationY = desired
+                sFoldPinLastTy = desired
+                crossNow = 0f
+            }
             val window = android.os.SystemClock.uptimeMillis() - sFoldClipLastMoveMs < 250L
-                    || (cross > 0f && uncorrected)
+                    || (crossNow > 0f && uncorrected)
             if (window) {
                 if (cross > 0f) {
                     val h = toggle.getHeight()
