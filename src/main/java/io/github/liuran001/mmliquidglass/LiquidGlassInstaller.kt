@@ -378,6 +378,10 @@ class LiquidGlassInstaller private constructor() {
             sFoldPinLastTop = Int.MIN_VALUE
             sFoldPinTopStable = 0
             sListScrollingMs = 0L
+            sFoldHeartbeat.removeCallbacks(sFoldHeartbeatTask)
+            sFoldClipActive = false
+            sFoldClipLastTop = Int.MIN_VALUE
+            sFoldClipLastMoveMs = 0L
             sScrollerPad = 0
             sPageBarDisagreeSinceMs = 0L
             LiquidGlassModule.log(android.util.Log.INFO,
@@ -548,6 +552,7 @@ class LiquidGlassInstaller private constructor() {
             unclipAncestors(parent)
             attachRenderer(ctx, host, backdrop, density)
             installSelectionWatcher(host)
+        sFoldHeartbeat.postDelayed(sFoldHeartbeatTask, 500L)
             watchBottomInset(host, backdrop)
 
             host.getViewTreeObserver().addOnGlobalLayoutListener(
@@ -1035,6 +1040,80 @@ class LiquidGlassInstaller private constructor() {
         private var sFoldPinLastTop = Int.MIN_VALUE
         private var sFoldPinTopStable = 0
 
+        /**
+         * Idle-gap closer: WeChat's own passes can re-park the fold band's
+         * translationY as their last act of a settle (no further draw or
+         * layout follows), which would leave the band sunk until the next
+         * interaction. While the host window is visible, ask the throttle
+         * twice a second so a parked band converges on its own.
+         */
+        private val sFoldHeartbeat = android.os.Handler(android.os.Looper.getMainLooper())
+        private val sFoldHeartbeatTask = object : Runnable {
+            override fun run() {
+                val host = sHostRef.get()
+                if (host != null && host.isAttachedToWindow()
+                        && host.getWindowVisibility() == View.VISIBLE) {
+                    sFoldGuardThrottle.request()
+                }
+                sFoldHeartbeat.postDelayed(this, 500L)
+            }
+        }
+
+        /**
+         * Fold-animation clip window. During WeChat's expand/collapse the
+         * band phase places the overlay at its natural bottom for a few
+         * frames (the sink the glass pill exposes); the translationY channel
+         * belongs to WeChat's animator there, so fighting it only trades the
+         * dwell for jitter. Instead the window clips the band's own rendering
+         * above the pill top: the band reads as sitting on the pill edge
+         * while the animation runs, and the clip lifts with the convergence.
+         * Window = band layout top moved within 250ms, or the band currently
+         * crosses the pill top uncorrected. Restore discipline: cleared at
+         * window end and in resetState.
+         */
+        private var sFoldClipActive = false
+        private var sFoldClipLastTop = Int.MIN_VALUE
+        private var sFoldClipLastMoveMs = 0L
+
+        private fun foldClipTick() {
+            val toggle = sFoldPinToggle?.get() ?: return
+            if (!toggle.isAttachedToWindow()) {
+                return
+            }
+            val top = toggle.getTop()
+            if (top != sFoldClipLastTop) {
+                sFoldClipLastTop = top
+                sFoldClipLastMoveMs = android.os.SystemClock.uptimeMillis()
+            }
+            val host = sHostRef.get() ?: return
+            val root = host.getRootView() as? ViewGroup ?: return
+            val hostLoc = IntArray(2)
+            host.getLocationOnScreen(hostLoc)
+            val rootLoc = IntArray(2)
+            root.getLocationOnScreen(rootLoc)
+            val pillTop = hostLoc[1] + host.getPaddingTop() - rootLoc[1]
+            val loc = IntArray(2)
+            toggle.getLocationOnScreen(loc)
+            val bottom = (loc[1] - rootLoc[1] + toggle.getHeight()).toFloat()
+            val cross = bottom - pillTop
+            val desired = pillTop - (bottom - toggle.translationY)
+            val uncorrected = abs(toggle.translationY - desired) > 0.5f
+            val window = android.os.SystemClock.uptimeMillis() - sFoldClipLastMoveMs < 250L
+                    || (cross > 0f && uncorrected)
+            if (window) {
+                if (cross > 0f) {
+                    val h = toggle.getHeight()
+                    val cut = min(cross.toInt(), h)
+                    toggle.clipBounds = android.graphics.Rect(
+                            0, 0, toggle.getWidth(), h - cut)
+                    sFoldClipActive = true
+                }
+            } else if (sFoldClipActive) {
+                toggle.clipBounds = null
+                sFoldClipActive = false
+            }
+        }
+
         private fun pinFoldToggleDuringScroll() {
             if (android.os.SystemClock.uptimeMillis() - sListScrollingMs > 500L) {
                 return
@@ -1440,6 +1519,28 @@ class LiquidGlassInstaller private constructor() {
             }
         }
 
+        /**
+         * Whether the stock bar has left the screen in the host app's own
+         * exit (mini-program panel): WeChat slides it out with translationY,
+         * fades it with alpha, or hides it outright. The glass and droplet
+         * layers mirror those transforms and go invisible with them, but the
+         * host view itself stays VISIBLE and touchable -- its shifted bounds
+         * still cover part of the bar's old slot, so taps on the mini-program
+         * page would run bar gestures on an invisible bar (ghost animation,
+         * no tab switch). The host layout asks this before touching anything.
+         */
+        internal fun isBarHidden(): Boolean {
+            val tabView = sTabViewRef.get() ?: return false
+            if (tabView.getVisibility() != View.VISIBLE) {
+                return true
+            }
+            if (tabView.getAlpha() <= 0.01f) {
+                return true
+            }
+            val h = tabView.getHeight()
+            return h > 0 && tabView.getTranslationY() >= h
+        }
+
         /** Puts a layer back to GONE if the app re-showed it; reports once. */
         private fun holdHidden(v: View?, report: Boolean) {
             if (v == null || v.getVisibility() == View.GONE) {
@@ -1791,6 +1892,7 @@ class LiquidGlassInstaller private constructor() {
                 sFoldGuardThrottle.request()
                 trackScrollActivity()
                 pinFoldToggleDuringScroll()
+                foldClipTick()
                 // First, and on its own: anything below must not be able to stop the
                 // navigation bar being held clear.
                 try {

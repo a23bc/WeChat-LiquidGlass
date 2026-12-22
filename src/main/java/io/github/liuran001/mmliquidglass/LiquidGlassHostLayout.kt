@@ -149,6 +149,11 @@ class LiquidGlassHostLayout(
     }
 
     override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (LiquidGlassInstaller.isBarHidden()) {
+            // Bar left the screen in the app's own exit: stay out of touches
+            // so the surface underneath (mini-program page) gets them.
+            return false
+        }
         protectGestureFromAncestors(ev)
         try {
             val handler = mDragHandler
@@ -162,6 +167,9 @@ class LiquidGlassHostLayout(
     }
 
     override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (LiquidGlassInstaller.isBarHidden()) {
+            return false
+        }
         protectGestureFromAncestors(ev)
         try {
             val handler = mDragHandler
