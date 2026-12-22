@@ -109,6 +109,7 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
     private static boolean sLoggedFlexNaN = false;
     private static boolean sFlexNaNLoggedOnce = false;
     private int mStillFrames = 0;
+    private int mRestFrames = 0;
     /** Loupe envelope: soft-clamp asymptotes of GlasmioLoupeFlexMotion's
      *  resting bounds (.75/.9 min, 1.10/1.15 max, IosLoupeMotion.kt:303-308). */
     private static final float FLEX_MIN = 0.6f;
@@ -137,13 +138,13 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
     /** Re-derives the loupe flex spec from the size fraction (:295-307). */
     private void applyFlexSpec(float sizeFraction) {
         mFlexSizeFraction = sizeFraction;
-        mFlexMinScale = lerp(.90f, .75f, sizeFraction);
-        mFlexMaxScale = lerp(1.10f, 1.15f, sizeFraction);
-        mFlexScalePoints = lerp(10f, 100f, sizeFraction);
-        mFlexNormalization = lerp(2000f, 2500f, sizeFraction);
-        float response = lerp(.444f, .50f, sizeFraction);
-        mTrackingFlexSpec = new LiquidMenuSpringSpec(lerp(.56f, .90f, sizeFraction), response);
-        mRestingFlexSpec = new LiquidMenuSpringSpec(lerp(.56f, 1f, sizeFraction), response);
+        mFlexMinScale = lerpT(.90f, .75f, sizeFraction);
+        mFlexMaxScale = lerpT(1.10f, 1.15f, sizeFraction);
+        mFlexScalePoints = lerpT(10f, 100f, sizeFraction);
+        mFlexNormalization = lerpT(2000f, 2500f, sizeFraction);
+        float response = lerpT(.444f, .50f, sizeFraction);
+        mTrackingFlexSpec = new LiquidMenuSpringSpec(lerpT(.56f, .90f, sizeFraction), response);
+        mRestingFlexSpec = new LiquidMenuSpringSpec(lerpT(.56f, 1f, sizeFraction), response);
     }
 
     /** Platter puff spring specs, from the flex spring progress (GlassBottomBar.kt:698-707). */
@@ -157,7 +158,7 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
             mPuff.target(1f, new LiquidMenuSpringSpec(.625f, response));
         } else {
             float response = .4f + (.36f - .4f) * progress;
-            mPuff.target(0f, new LiquidMenuSpringSpec(lerp(.375f, .6f, progress), response));
+            mPuff.target(0f, new LiquidMenuSpringSpec(lerpT(.375f, .6f, progress), response));
         }
     }
 
@@ -407,14 +408,26 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         }
         float position = mCenter.getValue() / mDensity;
         float alpha = loupeLowPassAlpha(.3f, dt);
-        float nextPosition = lerp(mFilteredPosition, position, alpha);
-        float nextVelocity = lerp(mFilteredVelocity, (nextPosition - mFilteredPosition) / dt, alpha);
+        float nextPosition = lerpT(mFilteredPosition, position, alpha);
+        float nextVelocity = lerpT(mFilteredVelocity, (nextPosition - mFilteredPosition) / dt, alpha);
         float acceleration = (Math.abs(nextVelocity) - Math.abs(mFilteredVelocity)) / dt;
-        mFilteredAcceleration = lerp(mFilteredAcceleration, acceleration, alpha);
+        mFilteredAcceleration = lerpT(mFilteredAcceleration, acceleration, alpha);
         mFilteredPosition = nextPosition;
         mFilteredVelocity = nextVelocity;
         mMovementPending = positionWasMoving || Math.abs(mFilteredPosition - position) > .01f
                 || Math.abs(mFilteredVelocity) > .1f || Math.abs(mFilteredAcceleration) > 2f;
+        // Rest latch: once the centre has been still and the series has quieted
+        // down (loose bounds), pin movementPending false so the flex springs
+        // ease to the resting identity instead of ringing on a decaying tail
+        // (the visible idle twitch after a tab switch).
+        boolean stillLoose = !positionWasMoving
+                && Math.abs(mFilteredPosition - position) <= .1f
+                && Math.abs(mFilteredVelocity) <= 1.0f
+                && Math.abs(mFilteredAcceleration) <= 10f;
+        mRestFrames = stillLoose ? mRestFrames + 1 : 0;
+        if (mRestFrames >= 10) {
+            mMovementPending = false;
+        }
         float liveWidth = Math.max(mWidth.getValue() / mDensity + 16f * mLift.getValue(), 1f);
         float liveHeight = mState.dropletHeight.getValue() / mDensity + 16f * mLift.getValue();
         float sizeFraction = clamp((Math.min(liveWidth, liveHeight) - 37f) / 33f, 0f, 1f);
@@ -596,8 +609,17 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         return 1f - (float) Math.pow(1f - alphaPerFrame, frame);
     }
 
+    /** IosLoupeMotion.kt:298 loupeLerp(amount, from, to) semantics. */
     private static float lerp(float amount, float from, float to) {
         return (1f - amount) * from + amount * to;
+    }
+
+    /** Kotlin/Compose lerp(start, stop, fraction) semantics, used where the
+     *  spec sources (NavigationTabMotion.kt:285-288, :299-306, GlassBottomBar.kt:705)
+     *  interpolate with the fraction last. Keeping both helpers explicit avoids
+     *  transcribing the two spec lerp orders into one. */
+    private static float lerpT(float from, float to, float fraction) {
+        return from + (to - from) * fraction;
     }
 
     private static float loupeSoftClamp(float value, float lower, float upper) {
