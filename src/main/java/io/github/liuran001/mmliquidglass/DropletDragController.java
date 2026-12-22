@@ -108,6 +108,11 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
     /** One-shot diagnostics for the flex low-pass self-heal. */
     private static boolean sLoggedFlexNaN = false;
     private static boolean sFlexNaNLoggedOnce = false;
+    private int mStillFrames = 0;
+    /** Loupe envelope: soft-clamp asymptotes of GlasmioLoupeFlexMotion's
+     *  resting bounds (.75/.9 min, 1.10/1.15 max, IosLoupeMotion.kt:303-308). */
+    private static final float FLEX_MIN = 0.6f;
+    private static final float FLEX_MAX = 1.3f;
 
     DropletDragController(GlasmioOverlayState state, View host,
                           ViewGroup tabRow, float density) {
@@ -420,6 +425,22 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         float[] flex = mMovementPending
                 ? loupeFlex(mFilteredAcceleration, mFilteredVelocity, liveWidth, liveHeight)
                 : new float[]{1f, 1f, 0f};
+        // Envelope clamp: the loupe soft-clamp saturates near +/-30% of the
+        // resting body; a misbehaving series must never push the lens past
+        // that envelope (observed sx=0.5/sy=1.68 stretched the lens idle).
+        flex[0] = clampFinite(flex[0], FLEX_MIN, FLEX_MAX);
+        flex[1] = clampFinite(flex[1], FLEX_MIN, FLEX_MAX);
+        flex[2] = clampFinite(flex[2], -liveWidth * 0.25f, liveWidth * 0.25f);
+        // Hard rest: once the centre has been still for ~half a second the
+        // flex springs return to the resting identity instead of lingering
+        // on a perturbed target.
+        boolean still = !positionWasMoving && Math.abs(mFilteredPosition - position) <= .01f
+                && Math.abs(mFilteredVelocity) <= .1f && Math.abs(mFilteredAcceleration) <= 2f;
+        mStillFrames = still ? mStillFrames + 1 : 0;
+        if (mStillFrames > 30) {
+            mStillFrames = 0;
+            resetFlex();
+        }
         if (sLoggedFlexNaN && !sFlexNaNLoggedOnce) {
             sFlexNaNLoggedOnce = true;
             LiquidGlassModule.logErr("flex low-pass was non-finite; re-seeded", null);
@@ -647,5 +668,10 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
 
     private static float clamp(float v, float lo, float hi) {
         return v < lo ? lo : (v > hi ? hi : v);
+    }
+
+    /** NaN-safe clamp: a non-finite value falls back to the neutral 1. */
+    private static float clampFinite(float v, float lo, float hi) {
+        return Float.isFinite(v) ? clamp(v, lo, hi) : 1f;
     }
 }

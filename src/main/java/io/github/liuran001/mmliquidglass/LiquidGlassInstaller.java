@@ -2432,8 +2432,14 @@ final class LiquidGlassInstaller {
             int tabCenterInHost = sPos[0] + tab.getWidth() / 2;
             state.dropletWidth.setValue((float) w);
             state.dropletHeight.setValue((float) h);
-            state.dropletTranslationX.setValue(
-                    (float) (tabCenterInHost - w / 2 - host.getPaddingLeft()));
+            // Horizontal position belongs to the drag controller's centre
+            // spring once it exists: writing it here as well made onTabChanged
+            // flash the lens at the new tab and snap it back to the spring's
+            // old position (two writers fighting for one state).
+            if (sDrag == null) {
+                state.dropletTranslationX.setValue(
+                        (float) (tabCenterInHost - w / 2 - host.getPaddingLeft()));
+            }
             // The composition's canvas starts at the host's inner box; the
             // bar's own slide is a View transform on the layer, applied on
             // top of this.
