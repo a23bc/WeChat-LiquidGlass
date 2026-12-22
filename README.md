@@ -85,41 +85,43 @@ sdk.dir=/path/to/android-sdk
 |---|---|---|
 | 底部抬升 | `GlassConfig.barOffsetDp` | 12dp |
 | 每列额外留白 | `hugContentWidth()` | 32dp |
-| 按压放大 | `DropletDragController.PRESSED_SCALE` | 78/56 |
-| 拖拽形变上限 | `DropletDragController.STRETCH_LIMIT` | 0.2 |
-| 按压时整条抬升 | `DropletDragController.PILL_GROWTH_DP` | 8dp |
-| 液滴透镜折射 | `GlasmioOverlay.kt`（10dp/14dp × pressProgress） | 随按压淡入 |
-| 标签副本放大 | `GlasmioOverlay.TAB_ZOOM` | 0.1 |
+| 按压 puff | host View `navigationPressScale` | 规范 14.55dp expansion |
+| flex 拉伸钳制 | `DropletDragController` ALONG/ACROSS_LIMIT | ±0.18 / ±0.14 |
+| 液滴透镜抬升 | `GlasmioOverlay.kt`（+16dp 加性，usesRefraction 门控） | 随按压淡入 |
 | 玻璃材质配方 | Glasmio `0.1.7`（固定 tag） | 库默认 |
 
 ### 液滴
 
-静止时是一层 10% 的纯色块；按住/拖拽时按 `pressProgress` 淡入 Glasmio 透镜：
+静止时是不透明磨砂体（无折射回退设备才是 10% 黑/白纯色块）；按住/拖拽时按 `pressProgress` 淡入 Glasmio 透镜：
 
 ```
 refractionHeight = 10dp × p, refractionAmount = 14dp × p
 ```
 
-液滴折射的是 **页面 + 一份单独绘制的 1.1× 标签行副本**（`GlasmioOverlay` 把原生标签行
-按每个标签自身中心放大后重放进采样源，图标/红点/未读数原样跟随）。拖拽时看到的放大
-图标正是这份副本经折射后的样子，因此液滴层必须压在真实标签**之上**，而真实标签保持
-原尺寸——两边都缩放会叠加两次。
+液滴的 lens 采样 **页面 + 其上记录的底栏表面层**（`rememberCombinedBackdrop`，规范
+GlassBottomBar.kt:438-441）；静止是不透明磨砂体（`liftedContent=null`——原生图标
+压在 lens 之上，lift 副本会把字形双绘）。flex 拉伸因子作用在 lens 层上，原生标签行
+保持原尺寸。
 
 ### 动画
 
-滑动/按压完全复刻 KernelSU 的 `DampedDragAnimation`：五条独立弹簧，参数照搬。
+滑动/按压复刻 KernelSU 的 `DampedDragAnimation` 三条弹簧；按压反应按 Glasmio 规范重接（见下）。
 
 | 弹簧 | 阻尼比 / 刚度 | 驱动 |
 |---|---|---|
 | value | 1.0 / 1000 | 位置（**以标签为单位**，非像素） |
-| velocity | 0.5 / 300 | 归一化速度 → 拉伸形变 |
+| velocity | 0.5 / 300 | 归一化速度 → flex 拉伸因子 |
 | press | 1.0 / 1000 | 按压进度 |
-| scaleX | 0.6 / 250 | 横向缩放 |
-| scaleY | 0.7 / 250 | 纵向缩放 |
+
+拉伸因子直接由速度算出（横向沿拖拽轴 ±0.18、纵向 ±0.14 钳制，规范
+NavigationIndicatorGeometry.kt:26-31），没有独立的 scaleX/scaleY 弹簧：规范的
+按压反应是底栏 puff + lens 抬升，KernelSU 旧 droplet 的 78/56 按压缩放已删除。
+单一 puff 由 host View 携带（`navigationPressScale`，14.55dp expansion），
+玻璃、lens 与原生图标同比例同步缩放。
 
 两处易被忽略但决定手感的细节：位置以标签为单位追踪，速度按标签数归一化，
-因此不同屏幕密度手感一致；`release()` 会**等液滴接近目标**才回落缩放，
-这样甩动读起来是一个连贯动作而非"滑动 + 单独缩回"。
+因此不同屏幕密度手感一致；`release()` 会**等液滴接近目标**才释放按压进度，
+这样甩动读起来是一个连贯动作而非"滑动 + 单独退按压"。
 
 点击切换也走同一条路径（press → 移动 → release），与拖拽完全一致。
 

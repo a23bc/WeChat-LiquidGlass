@@ -12,24 +12,29 @@ import java.lang.ref.WeakReference;
  * Press/drag behaviour for the droplet, ported from KernelSU's
  * {@code DampedDragAnimation}.
  *
- * <p>Five independent springs drive everything, with KernelSU's exact
- * parameters:
+ * <p>Three independent springs drive everything:
  *
  * <pre>
  * value    spring(1.0, 1000)   position, in tab units
- * velocity spring(0.5,  300)   normalised speed, feeds the stretch
+ * velocity spring(0.5,  300)   normalised speed, feeds the flex stretch
  * press    spring(1.0, 1000)   press progress
- * scaleX   spring(0.6,  250)
- * scaleY   spring(0.7,  250)
  * </pre>
  *
+ * <p>The spec has no separate scaleX/scaleY press springs: the indicator's
+ * press reaction is the platter puff plus the lens lift
+ * (GlassBottomBar.kt:304-323, GlassControls.kt:92-117), and the flex stretch
+ * is a direct factor of the velocity, clamped at 0.18/0.14
+ * (NavigationIndicatorGeometry.kt:26-31). KernelSU's 78/56 pressed scale
+ * belonged to its own droplet design and is gone; the host View now carries
+ * the single spec puff so glass, droplet and tabs stay in sync.
+ *
  * <p>Rendering is Glasmio's (see {@link GlasmioOverlay}); this class only
- * integrates the springs and writes their output into
- * {@link GlasmioOverlayState} for the composition to pick up.
+ * integrates the springs, scales the host View with the spec puff and writes
+ * the flex factors into {@link GlasmioOverlayState} for the composition.
  *
  * <p>Two details matter as much as the numbers. Position is tracked in
  * <em>tab units</em> (0..N-1) rather than pixels, so velocity normalises by the
- * tab count and feels identical on any screen. And release waits: the scale only
+ * tab count and feels identical on any screen. And release waits: the press only
  * relaxes once the droplet has nearly arrived, which is what makes a flick read
  * as a single motion instead of a slide plus a separate shrink.
  *
@@ -38,23 +43,13 @@ import java.lang.ref.WeakReference;
  */
 final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
 
-    /** KernelSU: pressedScale = 78dp / 56dp. */
-    private static final float PRESSED_SCALE = 78f / 56f;
-    /** KernelSU: LocalFloatingBottomBarTabScale = lerp(1f, 1.2f, pressProgress). */
-    private static final float FOCUS_SCALE = 1.2f;
-    private static final float STRETCH_LIMIT = 0.2f;
+    /** Spec flex clamps on the normalised velocity (NavigationIndicatorGeometry.kt:26-31). */
+    private static final float ALONG_LIMIT = 0.18f;
+    private static final float ACROSS_LIMIT = 0.14f;
+    /** Glasmio bar press puff lift, in dp (the 58dp-bar expansion of GlassBottomBar.kt:304-323). */
+    private static final float BAR_LIFT_DP = 14.55f;
     /** KernelSU: release() waits until within 2.5% of the range. */
     private static final float SETTLE_FRACTION = 0.025f;
-
-    /**
-     * Bar growth while held.
-     *
-     * <p>KernelSU uses 16dp, but it grows the glass layer alone on a full-width
-     * bar. Here the tabs ride along and the pill hugs its content, so the same
-     * 16dp lands as a much larger fraction and reads as a lurch; half of it
-     * gives the same gentle breath.
-     */
-    private static final float PILL_GROWTH_DP = 8f;
 
     private final GlasmioOverlayState mState;
     private final WeakReference<View> mHostRef;
@@ -64,8 +59,6 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
     private final Spring mValue;
     private final Spring mVelocity;
     private final Spring mPress;
-    private final Spring mScaleX;
-    private final Spring mScaleY;
 
     private float mDownX;
     private float mDownY;
@@ -102,8 +95,6 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         mValue = new Spring(1f, 1000f, visibility, 0f);
         mVelocity = new Spring(0.5f, 300f, visibility * 10f, 0f);
         mPress = new Spring(1f, 1000f, 0.001f, 0f);
-        mScaleX = new Spring(0.6f, 250f, 0.001f, 1f);
-        mScaleY = new Spring(0.7f, 250f, 0.001f, 1f);
     }
 
     /**
@@ -124,8 +115,6 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         mValue.snapTo(clamp(mValue.value(), 0f, max));
         mVelocity.snapTo(0f);
         mPress.snapTo(0f);
-        mScaleX.snapTo(1f);
-        mScaleY.snapTo(1f);
         apply();
     }
 
@@ -153,8 +142,6 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
             mValue.snapTo(target);
             mVelocity.snapTo(0f);
             mPress.snapTo(0f);
-            mScaleX.snapTo(1f);
-            mScaleY.snapTo(1f);
             apply();
             return;
         }
@@ -248,32 +235,15 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         }
     }
 
-    private boolean overDroplet(MotionEvent ev) {
-        if (!mState.dropletVisible.getValue()) {
-            return false;
-        }
-        // State coordinates live in the host's inner box, while touch
-        // coordinates include the shadow padding — undo the padding here, or
-        // pressing the droplet never registers.
-        View host = mHostRef.get();
-        float pad = host != null ? host.getPaddingLeft() : 0f;
-        float x = ev.getX() - pad;
-        float left = mState.dropletTranslationX.getValue();
-        float width = mState.dropletWidth.getValue();
-        return width > 0f && x >= left && x <= left + width;
-    }
-
     /* ---------------- press / release ---------------- */
 
     private void press() {
         mLastSampleMs = 0L;
         mPress.animateTo(1f);
-        mScaleX.animateTo(PRESSED_SCALE);
-        mScaleY.animateTo(PRESSED_SCALE);
     }
 
     private void release() {
-        // KernelSU holds the pressed scale until the droplet has almost arrived.
+        // KernelSU holds the press until the droplet has almost arrived.
         mReleasePending = true;
         schedule();
     }
@@ -289,8 +259,6 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         }
         mReleasePending = false;
         mPress.animateTo(0f);
-        mScaleX.animateTo(1f);
-        mScaleY.animateTo(1f);
     }
 
     /* ---------------- frame loop ---------------- */
@@ -313,17 +281,14 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         sampleVelocity();
         running |= mVelocity.update(dt);
         running |= mPress.update(dt);
-        running |= mScaleX.update(dt);
-        running |= mScaleY.update(dt);
 
         apply();
         maybeFinishRelease();
 
-        // Re-check after the release: it starts the press/scale springs going
+        // Re-check after the release: it starts the press spring going
         // again, and testing the pre-release `running` would end the loop right
-        // then — leaving the droplet stuck at its pressed size.
-        running |= mPress.isRunning() || mScaleX.isRunning() || mScaleY.isRunning()
-                || mValue.isRunning() || mVelocity.isRunning();
+        // then — leaving the lens stuck at its pressed progress.
+        running |= mPress.isRunning() || mValue.isRunning() || mVelocity.isRunning();
 
         if (running || mReleasePending || mDragging) {
             mFrameScheduled = true;
@@ -378,48 +343,29 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         float originX = originInHost(tabRow, first, dropletW);
         mState.dropletTranslationX.setValue(originX + mValue.value() * tabWidth);
 
-        // KernelSU:
-        //   scaleX /= 1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f)
-        //   scaleY *= 1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f)
+        // Spec flex (NavigationIndicatorGeometry.kt:26-31): the stretch is a
+        // direct factor of the normalised velocity, clamped at 0.18/0.14 — no
+        // separate pressed-scale springs (that was KernelSU's droplet design).
         float v = mVelocity.value() / 10f;
-        float along = clamp(v * 0.75f, -STRETCH_LIMIT, STRETCH_LIMIT);
-        float across = clamp(v * 0.25f, -STRETCH_LIMIT, STRETCH_LIMIT);
-        mState.dropletScaleX.setValue(mScaleX.value() / (1f - along));
-        mState.dropletScaleY.setValue(mScaleY.value() * (1f - across));
+        float along = clamp(v * 0.75f, -ALONG_LIMIT, ALONG_LIMIT);
+        float across = clamp(v * 0.25f, -ACROSS_LIMIT, ACROSS_LIMIT);
+        mState.dropletScaleX.setValue(1f / (1f - along));
+        mState.dropletScaleY.setValue(1f - across);
 
         // The lens fade-in rides the same progress the Glasmio material reads.
         float p = mPress.value();
         mState.pressProgress.setValue(p);
-        // KernelSU grows the whole pill a little while dragging. The host
-        // carries the growth so glass, droplet and the app's tabs ride along.
+        // One spec puff on the whole host (NavigationIndicatorGeometry.kt:35-36,
+        // 14.55dp expansion for the 58dp bar): glass, droplet and the app's tabs
+        // ride along together and in sync, instead of KernelSU's extra 8dp growth
+        // stacking on top of a second scale inside the composition.
         View host = mHostRef.get();
         if (host != null) {
-            float inner = host.getWidth() - host.getPaddingLeft() * 2;
-            if (inner > 0f) {
-                float grow = 1f + (PILL_GROWTH_DP * mDensity / inner) * p;
-                host.setScaleX(grow);
-                host.setScaleY(grow);
-            }
-        }
-        applyFocusZoom(tabRow, p);
-    }
-
-    /**
-     * Keeps each individual tab at its natural size.
-     *
-     * <p>KernelSU does not scale the tabs one by one — the enlarged icon you see
-     * while dragging is the separately drawn 1.1× copy that the droplet
-     * refracts (see {@link GlasmioOverlay}). Scaling the real tabs as well
-     * would double it. The bar-wide growth is a different thing and rides on
-     * the host.
-     */
-    private void applyFocusZoom(ViewGroup tabRow, float p) {
-        for (int i = 0; i < tabRow.getChildCount(); i++) {
-            View tab = tabRow.getChildAt(i);
-            if (tab.getScaleX() != 1f) {
-                tab.setScaleX(1f);
-                tab.setScaleY(1f);
-            }
+            float barW = mState.barWidth.getValue();
+            float lift = BAR_LIFT_DP * mDensity;
+            float barScale = 1f + lift * p / Math.max(1f, barW);
+            host.setScaleX(barScale);
+            host.setScaleY(barScale);
         }
     }
 

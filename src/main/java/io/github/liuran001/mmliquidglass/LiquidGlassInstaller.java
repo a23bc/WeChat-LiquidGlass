@@ -2249,10 +2249,10 @@ final class LiquidGlassInstaller {
             sOverlayState = state;
 
             // Pill glass under the app's own bar; the droplet lens on top of
-            // it, refracting a separately drawn enlarged copy of the tab row —
-            // the same arrangement KernelSU used, rendered by Glasmio's
-            // navigation glass (pinned release tag) instead of hand-written
-            // AGSL shaders.
+            // it. The lens samples the page plus the recorded bar surface
+            // (combined backdrop); no separately drawn enlarged copy. Rendered
+            // by Glasmio's navigation glass (pinned release tag) instead of
+            // hand-written AGSL shaders.
             View glass = GlasmioOverlay.attachPill(host, state,
                     () -> sPagerRef.get());
             sGlassRef = new WeakReference<>(glass);

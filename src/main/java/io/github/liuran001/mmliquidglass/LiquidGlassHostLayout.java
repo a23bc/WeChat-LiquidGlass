@@ -328,6 +328,13 @@ public final class LiquidGlassHostLayout extends FrameLayout {
             animate().alpha(1f).scaleY(1f)
                     .setDuration(380L)
                     .setInterpolator(new OvershootInterpolator(1.1f))
+                    .withEndAction(() -> {
+                        // The press puff (DropletDragController) scales this view
+                        // around its centre; restore the centre pivot the reveal
+                        // animation moved to the bottom edge.
+                        setPivotX(getWidth() * 0.5f);
+                        setPivotY(getHeight() * 0.5f);
+                    })
                     .start();
         } catch (Throwable ignored) {
         }

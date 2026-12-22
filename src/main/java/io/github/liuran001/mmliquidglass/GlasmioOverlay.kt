@@ -19,7 +19,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
@@ -43,7 +46,8 @@ import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
 import io.github.neoruaa.glasmio.glass.NativeControlLensStyle
 import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop
 import io.github.neoruaa.glasmio.glass.nativeControlLens
-import io.github.neoruaa.glasmio.glass.navigationPressScale
+import io.github.neoruaa.glasmio.glass.InteractiveHighlight
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
@@ -100,7 +104,8 @@ class GlasmioOverlayState {
     /** Bar inner width in px, the denominator of the press puff scale. */
     @JvmField val barWidth = mutableFloatStateOf(0f)
 
-    /** Pressed scale (78/56) combined with the velocity stretch. */
+    /** Lens flex stretch factors (spec selectionMotion.scaleX/Y semantics,
+     * GlassBottomBar.kt:944-948); 1 at rest, velocity-driven. */
     @JvmField val dropletScaleX = mutableFloatStateOf(1f)
     @JvmField val dropletScaleY = mutableFloatStateOf(1f)
 
@@ -365,22 +370,24 @@ private fun PillGlass(
     val dark by state.dark
     val view = LocalView.current
     val density = LocalDensity.current
+    val highlightScope = rememberCoroutineScope()
+    // Spec (GlassBottomBar.kt:649-677, 1028): the surface carries an
+    // interactive press highlight. Progress and position are fed from the
+    // module's own press state and the selected tab centre; the library's
+    // renderer draws the glow.
+    val interactiveHighlight = remember { InteractiveHighlight(highlightScope) }
     GlasmioTheme(isDark = dark) {
         val appearance = LocalGlassAppearance.current
         val colors = LocalGlassColors.current
+        // Spec (GlassBottomBar.kt:429): the material context resolves the
+        // adaptive dark presentation from backdrop luminance; the module's
+        // uiMode/text probe stays as the environment-trait input.
+        val materialContext = rememberGlassMaterialContext()
         // GlassBottomBar composes the navigation surface with
         // rememberNavigationInnerShadows(usesBackdrop, renderScale = 0.5f).
         val innerShadows =
             rememberNavigationInnerShadows(appearance.usesBackdrop, renderScale = 0.5f)
         val marginPx = with(density) { SAMPLE_MARGIN_DP.dp.toPx() }
-        val press = state.pressProgress.value
-        // Spec: the navigation surface puffs on press (panelPressScale).
-        val barW = state.barWidth.value
-        val barScale = if (barW > 0f) {
-            navigationPressScale(barW, with(density) { BAR_LIFT_DP.dp.toPx() }, press)
-        } else {
-            1f
-        }
         val page = rememberCanvasBackdrop {
             drawNativePage(
                 anchor = view,
@@ -405,10 +412,8 @@ private fun PillGlass(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = barScale
-                    scaleY = barScale
-                }
+                // The press puff is carried by the host View (DropletDragController
+                // applies navigationPressScale to it), not by this layer.
                 .layerBackdrop(ownBar, reuseContent = true)
                 .navigationGlassBackground(
                     backdrop = page,
@@ -416,11 +421,23 @@ private fun PillGlass(
                     containerColor = colors.container,
                     navigationMaterial = appearance.usesBackdrop,
                     innerShadows = innerShadows,
-                    isDark = dark,
+                    isDark = materialContext.isDark,
                     appearance = appearance,
                     pressProgressState = state.pressProgress,
                     sampleBackdrop = appearance.usesBackdrop,
+                    materialContext = materialContext,
                 )
+                // Highlight over the glass surface, spec GlassBottomBar.kt:1028.
+                .then(interactiveHighlight.highlightModifier(
+                    progressProvider = { state.pressProgress.value },
+                    positionProvider = { size ->
+                        Offset(
+                            state.dropletTranslationX.value + state.dropletWidth.value / 2f,
+                            // The droplet's own centre, not size.height/2: robust
+                            // against a re-pinned host whose height ≠ 58dp.
+                            state.dropletTop.value + state.dropletHeight.value / 2f,
+                        )
+                    }))
                 .then(if (DEBUG_EDGE) Modifier.border(6.dp, Color(0xFFFF00FF), Capsule()) else Modifier))
     }
 }
@@ -445,14 +462,24 @@ private fun DropletGlass(
     val density = LocalDensity.current
     GlasmioTheme(isDark = dark) {
         if (!state.dropletVisible.value) return@GlasmioTheme
+        val appearance = LocalGlassAppearance.current
+        // Spec (GlassBottomBar.kt:429): adaptive material context, same as the
+        // pill. The two ComposeViews are siblings and cannot share one context
+        // instance; at borderline luminance the pill and lens dark decisions
+        // may briefly diverge, smoothed by the library's darkFraction spring.
+        val materialContext = rememberGlassMaterialContext()
         val width = state.dropletWidth.value
         val height = state.dropletHeight.value
         val press = state.pressProgress.value
+        // Spec (GlassBottomBar.kt:1180-1183, GlassControls.kt:95): the lens
+        // additive growth is gated by refraction support — on fallback devices
+        // neither axis grows.
+        val liftProgress = if (appearance.usesRefraction) press else 0f
         val marginPx = with(density) { SAMPLE_MARGIN_DP.dp.toPx() }
         // Glasmio grows the lens additively on lift (+16dp per axis, centred,
         // GlassControls.kt:105-115) so at full lift it is taller than the 58dp
         // bar. No KernelSU 1.39 multiplier: that was the "too big" bug.
-        val addPx = with(density) { 16f.dp.toPx() } * press
+        val addPx = with(density) { 16f.dp.toPx() } * liftProgress
         // Horizontal clearance: the bar surface puffs outward on press
         // (panelPressScale about the bar centre), which at edge tabs pulls the
         // bar's horizontal edge out past a mere +16dp lens spill, so the lens
@@ -469,31 +496,26 @@ private fun DropletGlass(
         val neededHp = (barWc - width).coerceAtLeast(0f) * (1f - 1f / puffS) +
             2f * insetPx / puffS + 2f * clearPx / puffS
         val hAddDp = max(16f, neededHp / density.density)
-        val addHp = with(density) { hAddDp.dp.toPx() } * press
+        val addHp = with(density) { hAddDp.dp.toPx() } * liftProgress
         // Spec (GlassControls.kt:105-115): the layout bounds stay at the
         // resting size; the glass placeable is measured at the grown size and
         // placed centred, so it overhangs the bar symmetrically and keeps a
         // true circular capsule radius (no elliptical distortion).
         val effW = width + addHp
         val effH = height + addPx
-        // Spec: the indicator carries the same platter press scale as the
-        // surface (panelPressScale), so lens and bar scale together.
-        val barW = state.barWidth.value
-        val barScale = if (barW > 0f) {
-            navigationPressScale(barW, with(density) { BAR_LIFT_DP.dp.toPx() }, press)
-        } else {
-            1f
-        }
+        // Spec (GlassBottomBar.kt:944-948): the indicator layer stacks the
+        // panel press scale — carried by the host View (DropletDragController) —
+        // with the flex factors (state.dropletScaleX/Y). At rest flex is 1.
         if (DEBUG_EDGE) {
             val barHalf = barWc / 2f
-            val barL = barHalf - barHalf * barScale
-            val barR = barHalf + barHalf * barScale
+            val barL = barHalf - barHalf * puffS
+            val barR = barHalf + barHalf * puffS
             val lensCx = state.dropletTranslationX.value + width / 2f
-            val lensL = lensCx - effW / 2f * barScale
-            val lensR = lensCx + effW / 2f * barScale
+            val lensL = (lensCx - effW / 2f) * puffS
+            val lensR = (lensCx + effW / 2f) * puffS
             Log.d(
                 "LGEO",
-                "press=$press barScale=$barScale barW=$barWc w=$width effW=$effW " +
+                "press=$press barW=$barWc w=$width effW=$effW " +
                     "tx=${state.dropletTranslationX.value} barL=$barL barR=$barR " +
                     "lensL=$lensL lensR=$lensR overhangL=${barL - lensL} overhangR=${lensR - barR}",
             )
@@ -516,9 +538,6 @@ private fun DropletGlass(
         // fill the same host bounds, so the recorded layer aligns with this one.
         val barPanel = state.barSurfaceBackdrop.value
         val lensSource = rememberCombinedBackdrop(page, barPanel ?: page)
-        val appearance = LocalGlassAppearance.current
-        val colors = LocalGlassColors.current
-        val light = !dark
         // The lens Box must NOT be the composition root: ComposeView measures the
         // root with the host's exact constraints, which overrides .size() and
         // stretches the lens to the whole bar. Wrap it in a filling parent so the
@@ -545,8 +564,8 @@ private fun DropletGlass(
                     )
                         .then(if (DEBUG_EDGE) Modifier.border(5.dp, Color(0xFF00FF00), Capsule()) else Modifier)
                         .graphicsLayer {
-                            scaleX = barScale
-                            scaleY = barScale
+                            scaleX = state.dropletScaleX.value
+                            scaleY = state.dropletScaleY.value
                         }
                         // Spec indicator (GlassBottomBar.kt:963-997): a refraction
                         // lens over the lifted content when the device supports it,
@@ -571,18 +590,18 @@ private fun DropletGlass(
                                 if (appearance.usesRefraction) {
                                     nativeControlLens(
                                         style = NativeControlLensStyle.TabBarIndicator,
-                                        liftProgress = press,
-                                        isDark = !light,
+                                        liftProgress = liftProgress,
+                                        isDark = materialContext.isDark,
                                         liftedContent = null,
                                     )
                                 }
                             },
                             onDrawSurface = {
                                 if (!appearance.usesRefraction) {
-                                    val base = if (light) {
-                                        Color.Black.copy(alpha = 0.10f)
-                                    } else {
+                                    val base = if (materialContext.isDark) {
                                         Color.White.copy(alpha = 0.10f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.10f)
                                     }
                                     drawRect(base)
                                 }
