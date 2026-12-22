@@ -104,10 +104,14 @@ class GlasmioOverlayState {
     /** Bar inner width in px, the denominator of the press puff scale. */
     @JvmField val barWidth = mutableFloatStateOf(0f)
 
-    /** Lens flex stretch factors (spec selectionMotion.scaleX/Y semantics,
-     * GlassBottomBar.kt:944-948); 1 at rest, velocity-driven. */
+    /** Lens flex scale factors from Glasmio's loupeFlex (acceleration-driven,
+     * IosLoupeMotion.kt:352-388; stacked onto panelPressScale per
+     * GlassBottomBar.kt:944-948); 1 at rest. */
     @JvmField val dropletScaleX = mutableFloatStateOf(1f)
     @JvmField val dropletScaleY = mutableFloatStateOf(1f)
+
+    /** Leading-edge drift of the flex (flexDrift), px; spec GlassBottomBar.kt:947-948. */
+    @JvmField val flexOffsetX = mutableFloatStateOf(0f)
 
     /**
      * The bar surface's rendered layer (spec ownBarBackdrop, GlassBottomBar.kt:436,
@@ -122,6 +126,11 @@ private const val BAR_LIFT_DP = 14.55f
 
 /** Debug: draw conspicuous bar/lens edge outlines + log geometry to measure overhang. */
 private const val DEBUG_EDGE = false
+
+/** Finite guards for values written by the Java motion layer. */
+private fun Float.san0(): Float = if (isFinite()) this else 0f
+
+private fun Float.san1(): Float = if (isFinite()) this else 1f
 
 object GlasmioOverlay {
 
@@ -468,9 +477,12 @@ private fun DropletGlass(
         // instance; at borderline luminance the pill and lens dark decisions
         // may briefly diverge, smoothed by the library's darkFraction spring.
         val materialContext = rememberGlassMaterialContext()
-        val width = state.dropletWidth.value
-        val height = state.dropletHeight.value
-        val press = state.pressProgress.value
+        val width = state.dropletWidth.value.san0()
+        val height = state.dropletHeight.value.san0()
+        val press = state.pressProgress.value.san0()
+        // Read-side finite guards: a non-finite state value would throw inside
+        // Compose sizes (roundToInt on NaN) and crash the host app.
+        val tx = state.dropletTranslationX.value.san0() + state.flexOffsetX.value.san0()
         // Spec (GlassBottomBar.kt:1180-1183, GlassControls.kt:95): the lens
         // additive growth is gated by refraction support — on fallback devices
         // neither axis grows.
@@ -523,7 +535,7 @@ private fun DropletGlass(
         val page = rememberCanvasBackdrop {
             drawNativePage(
                 anchor = view,
-                elementLeft = state.dropletTranslationX.value,
+                elementLeft = tx,
                 elementTop = state.dropletTop.value,
                 elementWidth = width,
                 elementHeight = height,
@@ -549,7 +561,9 @@ private fun DropletGlass(
                 Modifier
                     .offset {
                         IntOffset(
-                            state.dropletTranslationX.value.roundToInt(),
+                            // Spec (GlassBottomBar.kt:947-948): the indicator
+                            // layer carries the flex drift on top of its slot.
+                            tx.roundToInt(),
                             state.dropletTop.value.roundToInt())
                     }
                     .size(
@@ -564,8 +578,8 @@ private fun DropletGlass(
                     )
                         .then(if (DEBUG_EDGE) Modifier.border(5.dp, Color(0xFF00FF00), Capsule()) else Modifier)
                         .graphicsLayer {
-                            scaleX = state.dropletScaleX.value
-                            scaleY = state.dropletScaleY.value
+                            scaleX = state.dropletScaleX.value.san1()
+                            scaleY = state.dropletScaleY.value.san1()
                         }
                         // Spec indicator (GlassBottomBar.kt:963-997): a refraction
                         // lens over the lifted content when the device supports it,

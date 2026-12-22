@@ -86,7 +86,7 @@ sdk.dir=/path/to/android-sdk
 | 底部抬升 | `GlassConfig.barOffsetDp` | 12dp |
 | 每列额外留白 | `hugContentWidth()` | 32dp |
 | 按压 puff | host View `navigationPressScale` | 规范 14.55dp expansion |
-| flex 拉伸钳制 | `DropletDragController` ALONG/ACROSS_LIMIT | ±0.18 / ±0.14 |
+| flex 形变 | `loupeFlex` 加速度驱动 + 软钳制 | 规范（IosLoupeMotion.kt:352-388） |
 | 液滴透镜抬升 | `GlasmioOverlay.kt`（+16dp 加性，usesRefraction 门控） | 随按压淡入 |
 | 玻璃材质配方 | Glasmio `0.1.7`（固定 tag） | 库默认 |
 
@@ -105,22 +105,21 @@ GlassBottomBar.kt:438-441）；静止是不透明磨砂体（`liftedContent=null
 
 ### 动画
 
-滑动/按压复刻 KernelSU 的 `DampedDragAnimation` 三条弹簧；按压反应按 Glasmio 规范重接（见下）。
+运动弹簧与形变全部用 Glasmio 的实现（库内 `LiquidMenuSpring` 闭式阻尼振子 +
+`NavigationTabMotion` / `IosLoupeMotion` 参数），KernelSU 移植已删除：
 
-| 弹簧 | 阻尼比 / 刚度 | 驱动 |
+| 弹簧 | 阻尼比 / 响应（规范出处） | 驱动 |
 |---|---|---|
-| value | 1.0 / 1000 | 位置（**以标签为单位**，非像素） |
-| velocity | 0.5 / 300 | 归一化速度 → flex 拉伸因子 |
-| press | 1.0 / 1000 | 按压进度 |
+| center | .85/.20 追踪 · .85/.40 静止 | 液滴中心 px（NavigationTabMotion.kt:338-340） |
+| width | .85/.30 追踪 · .85/.60 静止 | 标签宽度（:341-343） |
+| lift | 1/.25 | lens 抬升 = 按压进度（:344）；释放需 ≥.22s 悬挂且到位（:266-272） |
+| puff | .625/.262→.314 按压 · .375→.6/.4→.36 释放 | 底栏缩放（GlassBottomBar.kt:698-715） |
+| flex×3 | .56→.90/1 阻尼 × .444→.50 | loupeFlex 加速度形变 + 前缘漂移（IosLoupeMotion.kt:352-388、NavigationTabMotion.kt:282-316） |
 
-拉伸因子直接由速度算出（横向沿拖拽轴 ±0.18、纵向 ±0.14 钳制，规范
-NavigationIndicatorGeometry.kt:26-31），没有独立的 scaleX/scaleY 弹簧：规范的
-按压反应是底栏 puff + lens 抬升，KernelSU 旧 droplet 的 78/56 按压缩放已删除。
-单一 puff 由 host View 携带（`navigationPressScale`，14.55dp expansion），
-玻璃、lens 与原生图标同比例同步缩放。
-
-两处易被忽略但决定手感的细节：位置以标签为单位追踪，速度按标签数归一化，
-因此不同屏幕密度手感一致；`release()` 会**等液滴接近目标**才释放按压进度，
+flex 拉伸由加速度驱动（匀速不形变），越界走 UIKit 软钳制 tanh 肩部
+（`loupeSoftClamp`，IosLoupeMotion.kt:310-321）；单一底栏 puff 由 host View 携带
+（`navigationPressScale`，14.55dp expansion），玻璃、lens 与原生图标同比例同步缩放。
+`release()` 会**等液滴接近目标**才释放按压进度（NavigationTabMotion.kt:266-272），
 这样甩动读起来是一个连贯动作而非"滑动 + 单独退按压"。
 
 点击切换也走同一条路径（press → 移动 → release），与拖拽完全一致。
