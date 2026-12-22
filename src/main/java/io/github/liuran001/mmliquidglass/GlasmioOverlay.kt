@@ -1,0 +1,594 @@
+package io.github.liuran001.mmliquidglass
+
+import android.graphics.RecordingCanvas
+import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import com.kyant.shapes.Capsule
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
+import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.navigationGlassBackground
+import io.github.neoruaa.glasmio.glass.rememberNavigationInnerShadows
+import io.github.neoruaa.glasmio.glass.NativeControlLensStyle
+import io.github.neoruaa.glasmio.glass.render.drawPlainBackdrop
+import io.github.neoruaa.glasmio.glass.nativeControlLens
+import io.github.neoruaa.glasmio.glass.navigationPressScale
+import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCombinedBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * How far past the element the native sampler paints. Glasmio samples a
+ * band around the shape for refraction and edge effects; the exact band
+ * is the library's, so the margin is deliberately generous. Anything
+ * beyond the canvas is clipped away anyway.
+ */
+private const val SAMPLE_MARGIN_DP = 64
+
+/**
+ * The whole Glasmio layer of the module.
+ *
+ * <p>The hook layer ([LiquidGlassInstaller] and friends) still finds the host
+ * app's tab bar, reparents it and drives the springs. What it no longer owns
+ * is anything visual: the glass pill and the selection droplet are two
+ * [ComposeView]s inside [LiquidGlassHostLayout], rendered by Glasmio's
+ * navigation-glass material (pinned to its published release tag). The native
+ * bar stays on top and fully interactive, so icons, badges, unread counts and
+ * long-press menus remain the app's own.
+ *
+ * <p>[GlasmioOverlayState] is the one bridge: plain snapshot state the Java
+ * side writes on the UI thread and the composition reads. Glasmio's backdrop
+ * contract is fed through [rememberCanvasBackdrop]: the lambda draws the live
+ * native views (pages, tab row) with the same display-list replay
+ * [Backdrop] uses, so the glass refracts what is really on screen.
+ */
+class GlasmioOverlayState {
+
+    /** Dark or light, resolved by the host layout's theme probe. */
+    @JvmField val dark = mutableStateOf(false)
+
+    /** The droplet only appears once its geometry has been placed. */
+    @JvmField val dropletVisible = mutableStateOf(false)
+
+    /** Droplet rect inside the host's inner box (shadow padding excluded), px. */
+    @JvmField val dropletTop = mutableFloatStateOf(0f)
+    @JvmField val dropletWidth = mutableFloatStateOf(0f)
+    @JvmField val dropletHeight = mutableFloatStateOf(0f)
+
+    /** Horizontal position in px: resting column plus the drag spring's value. */
+    @JvmField val dropletTranslationX = mutableFloatStateOf(0f)
+
+    /** Press progress 0..1; drives the lens fade-in and the pill's reaction. */
+    @JvmField val pressProgress = mutableFloatStateOf(0f)
+
+    /** Bar inner width in px, the denominator of the press puff scale. */
+    @JvmField val barWidth = mutableFloatStateOf(0f)
+
+    /** Pressed scale (78/56) combined with the velocity stretch. */
+    @JvmField val dropletScaleX = mutableFloatStateOf(1f)
+    @JvmField val dropletScaleY = mutableFloatStateOf(1f)
+
+    /**
+     * The bar surface's rendered layer (spec ownBarBackdrop, GlassBottomBar.kt:436,
+     * 1026). The pill composition records it; the droplet composition folds it
+     * into the lens source so the lens samples panel-over-page, not raw page.
+     */
+    @JvmField val barSurfaceBackdrop = mutableStateOf<LayerBackdrop?>(null)
+}
+
+/** Glasmio bar press puff lift, in dp (NavigationIndicatorGeometry expansion). */
+private const val BAR_LIFT_DP = 14.55f
+
+/** Debug: draw conspicuous bar/lens edge outlines + log geometry to measure overhang. */
+private const val DEBUG_EDGE = false
+
+object GlasmioOverlay {
+
+    @JvmStatic
+    fun attachPill(
+        host: LiquidGlassHostLayout,
+        state: GlasmioOverlayState,
+        pager: () -> ViewGroup?,
+    ): ComposeView {
+        val view = ComposeView(host.context)
+        // Index 0: under the app's own bar, which keeps its glyphs on top.
+        host.addView(view, 0, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT))
+        ensureOwners(view)
+        attachStaleWatch(view, pager)
+        view.setContent { PillGlass(state, pager) }
+        return view
+    }
+
+    @JvmStatic
+    fun attachDroplet(
+        host: LiquidGlassHostLayout,
+        state: GlasmioOverlayState,
+        pager: () -> ViewGroup?,
+        tabs: () -> ViewGroup?,
+    ): ComposeView {
+        val view = ComposeView(host.context)
+        // Added last, but the installer lifts the app's bar back to the top so
+        // the lens sits under the glyphs: the lens refracts the live page and
+        // the app's own icons/labels stay crisp on top, as in Glasmio.
+        host.addView(view, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT))
+        ensureOwners(view)
+        attachStaleWatch(view, pager)
+        view.setContent { DropletGlass(state, pager, tabs) }
+        return view
+    }
+
+    /**
+     * The host apps are not ComponentActivities, so their view trees carry no
+     * owner tags, and compose 1.12 insists on two of them in two places.
+     * The window recomposer is built against the window's content child, the
+     * view whose parent is android.R.id.content (WindowRecomposer_androidKt
+     * walks up exactly that far), and needs a lifecycle owner there. The
+     * ComposeViewContext is resolved against findViewTreeComposeViewRoot(),
+     * the shallowest view carrying the lifecycle and saved-state owner tags;
+     * with both tags on the ComposeView itself that is the ComposeView, where
+     * a missing lifecycle or saved-state owner throws outright. WeChat and QQ
+     * provide none of these, so pin fallbacks on both spots. The overlay uses
+     * no view models and no saved state; the owners just have to exist.
+     *
+     * <p>The ViewTree*Owner tags are set reflectively: these KMP leaf
+     * artifacts do not surface their androidMain classes on the Kotlin
+     * compile classpath (a Gradle/AGP quirk), while at runtime compose pulls
+     * the very same classes in, and keep rules hold their names.
+     */
+    private fun ensureOwners(view: View) {
+        ensureOwnersOn(view)
+        // Mirror compose's content-child walk for the recomposer's own
+        // lifecycle lookup: the topmost view under android.R.id.content, or
+        // the view-tree boundary if the walk hits one first.
+        var current: View = view
+        var steps = 0
+        while (steps++ < 100) {
+            val parent = current.parent
+            if (parent == null) {
+                break
+            }
+            if (parent !is View) {
+                ensureOwnersOn(current)
+                break
+            }
+            if (parent.id == android.R.id.content) {
+                ensureOwnersOn(current)
+                break
+            }
+            current = parent
+        }
+    }
+
+    private fun ensureOwnersOn(view: View) {
+        if (viewTreeOwnerGet(lifecycleOwnerClass, view) == null) {
+            viewTreeOwnerSet(
+                lifecycleOwnerClass, view, LifecycleOwner::class.java,
+                FallbackOwner())
+        }
+        if (viewTreeOwnerGet(savedStateOwnerClass, view) == null) {
+            viewTreeOwnerSet(
+                savedStateOwnerClass, view, SavedStateRegistryOwner::class.java,
+                FallbackOwner())
+        }
+    }
+
+    /**
+     * savedstate 1.3 folds LifecycleOwner into SavedStateRegistryOwner, so one
+     * fallback type covers both tags: a registry pinned to RESUMED and a
+     * saved-state controller that is never attached, because nothing in the
+     * overlay saves or restores anything.
+     */
+    private class FallbackOwner : SavedStateRegistryOwner {
+        private val registry = LifecycleRegistry(this)
+        private val controller = SavedStateRegistryController.create(this)
+
+        init {
+            registry.currentState = Lifecycle.State.RESUMED
+        }
+
+        override val lifecycle: Lifecycle
+            get() = registry
+
+        override val savedStateRegistry: SavedStateRegistry
+            get() = controller.savedStateRegistry
+    }
+
+    private val lifecycleOwnerClass: Class<*>? by lazy {
+        classOrNull("androidx.lifecycle.ViewTreeLifecycleOwner")
+    }
+
+    private val savedStateOwnerClass: Class<*>? by lazy {
+        classOrNull("androidx.savedstate.ViewTreeSavedStateRegistryOwner")
+    }
+
+    private fun classOrNull(name: String): Class<*>? = try {
+        Class.forName(name)
+    } catch (t: Throwable) {
+        LiquidGlassModule.logErr("$name absent; ComposeView may not attach", t)
+        null
+    }
+
+    private fun viewTreeOwnerGet(cls: Class<*>?, view: View): Any? {
+        cls ?: return null
+        return try {
+            cls.getMethod("get", View::class.java).invoke(null, view)
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    private fun viewTreeOwnerSet(
+        cls: Class<*>?,
+        view: View,
+        ownerType: Class<*>,
+        owner: Any,
+    ) {
+        cls ?: return
+        try {
+            cls.getMethod("set", View::class.java, ownerType)
+                .invoke(null, view, owner)
+        } catch (t: Throwable) {
+            LiquidGlassModule.logErr(
+                "could not install a fallback view-tree owner", t)
+        }
+    }
+
+    /**
+     * Re-records the backdrop only when something beneath the glass actually
+     * moved, mirroring the old panel's stale check: asked from the draw
+     * listener so the invalidate lands in this very frame, and a quiet screen
+     * stops drawing. [View.isDirty] on the pager covers scrolling and list
+     * rebuilds; the position/scale probe covers the bar being slid or grown.
+     */
+    private fun attachStaleWatch(view: View, pager: () -> ViewGroup?) {
+        var captured = false
+        var recapturedLastFrame = false
+        var capturedX = 0
+        var capturedY = 0
+        var capturedScale = 1f
+        val probe = IntArray(2)
+        val listener = ViewTreeObserver.OnDrawListener {
+            val pagerView = pager()
+            if (pagerView == null || view.width <= 0 || !view.isShown
+                || view.alpha == 0f || !pagerView.isShown) {
+                // Nothing to show it on: taken afresh once there is again.
+                captured = false
+                recapturedLastFrame = false
+                return@OnDrawListener
+            }
+            var stale = !captured || !recapturedLastFrame || pagerView.isDirty()
+            if (!stale) {
+                ViewGeom.unscaledScreenPos(view, probe)
+                stale = probe[0] != capturedX || probe[1] != capturedY ||
+                    ViewGeom.cumulativeScale(view) != capturedScale
+            }
+            if (stale) {
+                ViewGeom.unscaledScreenPos(view, probe)
+                capturedX = probe[0]
+                capturedY = probe[1]
+                capturedScale = ViewGeom.cumulativeScale(view)
+                captured = true
+                recapturedLastFrame = true
+                view.invalidate()
+            } else {
+                recapturedLastFrame = false
+            }
+        }
+        view.viewTreeObserver.addOnDrawListener(listener)
+    }
+}
+
+/**
+ * Draws the host app's live pages into the current canvas.
+ *
+ * <p>Glasmio calls backdrop callbacks in the consumer element's logical
+ * pixels, origin at the element's top-left. [Backdrop] wants the screen
+ * point that maps to the canvas origin, so the element's screen position is
+ * resolved from the anchor view, and the region is grown by a margin because
+ * the lens samples outside the element. The translate covers the canvas'
+ * negative side, which the refraction band reaches into.
+ */
+private fun DrawScope.drawNativePage(
+    anchor: View,
+    elementLeft: Float,
+    elementTop: Float,
+    elementWidth: Float,
+    elementHeight: Float,
+    pager: ViewGroup?,
+    night: Boolean,
+    marginPx: Float,
+) {
+    val pagerView = pager ?: return
+    val canvas = drawContext.canvas.nativeCanvas as? RecordingCanvas ?: return
+    if (elementWidth <= 0f || elementHeight <= 0f) return
+    val loc = IntArray(2)
+    anchor.getLocationOnScreen(loc)
+    val originX = loc[0] + elementLeft.roundToInt()
+    val originY = loc[1] + elementTop.roundToInt()
+    val margin = marginPx.roundToInt()
+    canvas.save()
+    canvas.translate(-margin.toFloat(), -margin.toFloat())
+    Backdrop.draw(
+        canvas, pagerView, night,
+        originX - margin, originY - margin,
+        elementWidth.roundToInt() + margin * 2,
+        elementHeight.roundToInt() + margin * 2)
+    canvas.restore()
+}
+
+/** The floating pill: Glasmio's navigation glass around the app's own bar. */
+@Composable
+private fun PillGlass(
+    state: GlasmioOverlayState,
+    pager: () -> ViewGroup?,
+) {
+    val dark by state.dark
+    val view = LocalView.current
+    val density = LocalDensity.current
+    GlasmioTheme(isDark = dark) {
+        val appearance = LocalGlassAppearance.current
+        val colors = LocalGlassColors.current
+        // GlassBottomBar composes the navigation surface with
+        // rememberNavigationInnerShadows(usesBackdrop, renderScale = 0.5f).
+        val innerShadows =
+            rememberNavigationInnerShadows(appearance.usesBackdrop, renderScale = 0.5f)
+        val marginPx = with(density) { SAMPLE_MARGIN_DP.dp.toPx() }
+        val press = state.pressProgress.value
+        // Spec: the navigation surface puffs on press (panelPressScale).
+        val barW = state.barWidth.value
+        val barScale = if (barW > 0f) {
+            navigationPressScale(barW, with(density) { BAR_LIFT_DP.dp.toPx() }, press)
+        } else {
+            1f
+        }
+        val page = rememberCanvasBackdrop {
+            drawNativePage(
+                anchor = view,
+                elementLeft = 0f,
+                elementTop = 0f,
+                elementWidth = size.width,
+                elementHeight = size.height,
+                pager = pager(),
+                night = dark,
+                marginPx = marginPx,
+            )
+        }
+        // Spec (GlassBottomBar.kt:436, 1026): the surface Box carries
+        // layerBackdrop(ownBarBackdrop, reuseContent = true) under the glass
+        // modifier, recording the rendered panel for the lens source.
+        val ownBar = rememberLayerBackdrop()
+        SideEffect { state.barSurfaceBackdrop.value = ownBar }
+        // Glasmio's navigation surface: a true capsule tinted with the theme
+        // container colour and the library's own inner shadows / shadow lift,
+        // exactly as GlassBottomBar composes it. No hand-rolled radius or
+        // KernelSU drop-shadow.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = barScale
+                    scaleY = barScale
+                }
+                .layerBackdrop(ownBar, reuseContent = true)
+                .navigationGlassBackground(
+                    backdrop = page,
+                    shape = { Capsule() },
+                    containerColor = colors.container,
+                    navigationMaterial = appearance.usesBackdrop,
+                    innerShadows = innerShadows,
+                    isDark = dark,
+                    appearance = appearance,
+                    pressProgressState = state.pressProgress,
+                    sampleBackdrop = appearance.usesBackdrop,
+                )
+                .then(if (DEBUG_EDGE) Modifier.border(6.dp, Color(0xFFFF00FF), Capsule()) else Modifier))
+    }
+}
+
+/**
+ * The selection indicator: Glasmio's navigation lens that follows the chosen
+ * tab. Geometry and optics follow the library's indicator spec: a capsule at
+ * the bar's 50dp item height (GlassBottomBar.kt itemHeight = 58dp surface
+ * minus 2x4dp inset) with the refraction band faded in by press progress. The
+ * lens refracts the bar panel recorded over the live page (spec sourceBackdrop,
+ * GlassBottomBar.kt:438-441); the app's own glyphs stay on top, as in Glasmio's
+ * tab bar. Position is fed in from the Java springs.
+ */
+@Composable
+private fun DropletGlass(
+    state: GlasmioOverlayState,
+    pager: () -> ViewGroup?,
+    tabs: () -> ViewGroup?,
+) {
+    val dark by state.dark
+    val view = LocalView.current
+    val density = LocalDensity.current
+    GlasmioTheme(isDark = dark) {
+        if (!state.dropletVisible.value) return@GlasmioTheme
+        val width = state.dropletWidth.value
+        val height = state.dropletHeight.value
+        val press = state.pressProgress.value
+        val marginPx = with(density) { SAMPLE_MARGIN_DP.dp.toPx() }
+        // Glasmio grows the lens additively on lift (+16dp per axis, centred,
+        // GlassControls.kt:105-115) so at full lift it is taller than the 58dp
+        // bar. No KernelSU 1.39 multiplier: that was the "too big" bug.
+        val addPx = with(density) { 16f.dp.toPx() } * press
+        // Horizontal clearance: the bar surface puffs outward on press
+        // (panelPressScale about the bar centre), which at edge tabs pulls the
+        // bar's horizontal edge out past a mere +16dp lens spill, so the lens
+        // edge only touches instead of overhanging. Grow the lens horizontal
+        // axis enough (computed from the bar/tab widths and the puff) that at
+        // full lift the lens horizontal edge strictly exceeds the bar's.
+        val liftPx = with(density) { BAR_LIFT_DP.dp.toPx() }
+        val barWc = state.barWidth.value.coerceAtLeast(1f)
+        val puffS = 1f + liftPx / barWc
+        val insetPx = with(density) { 4f.dp.toPx() }
+        // Horizontal overhang target: match the vertical overhang beyond the bar
+        // (~2.6-3dp at full lift), not a larger clearance.
+        val clearPx = with(density) { 3f.dp.toPx() }
+        val neededHp = (barWc - width).coerceAtLeast(0f) * (1f - 1f / puffS) +
+            2f * insetPx / puffS + 2f * clearPx / puffS
+        val hAddDp = max(16f, neededHp / density.density)
+        val addHp = with(density) { hAddDp.dp.toPx() } * press
+        // Spec (GlassControls.kt:105-115): the layout bounds stay at the
+        // resting size; the glass placeable is measured at the grown size and
+        // placed centred, so it overhangs the bar symmetrically and keeps a
+        // true circular capsule radius (no elliptical distortion).
+        val effW = width + addHp
+        val effH = height + addPx
+        // Spec: the indicator carries the same platter press scale as the
+        // surface (panelPressScale), so lens and bar scale together.
+        val barW = state.barWidth.value
+        val barScale = if (barW > 0f) {
+            navigationPressScale(barW, with(density) { BAR_LIFT_DP.dp.toPx() }, press)
+        } else {
+            1f
+        }
+        if (DEBUG_EDGE) {
+            val barHalf = barWc / 2f
+            val barL = barHalf - barHalf * barScale
+            val barR = barHalf + barHalf * barScale
+            val lensCx = state.dropletTranslationX.value + width / 2f
+            val lensL = lensCx - effW / 2f * barScale
+            val lensR = lensCx + effW / 2f * barScale
+            Log.d(
+                "LGEO",
+                "press=$press barScale=$barScale barW=$barWc w=$width effW=$effW " +
+                    "tx=${state.dropletTranslationX.value} barL=$barL barR=$barR " +
+                    "lensL=$lensL lensR=$lensR overhangL=${barL - lensL} overhangR=${lensR - barR}",
+            )
+        }
+        val page = rememberCanvasBackdrop {
+            drawNativePage(
+                anchor = view,
+                elementLeft = state.dropletTranslationX.value,
+                elementTop = state.dropletTop.value,
+                elementWidth = width,
+                elementHeight = height,
+                pager = pager(),
+                night = dark,
+                marginPx = marginPx,
+            )
+        }
+        // Spec sourceBackdrop (GlassBottomBar.kt:438-441): the lens samples the
+        // bar panel layer recorded over the page, so its frost and refraction
+        // see panel-over-page exactly as the demo's lens does. Both ComposeViews
+        // fill the same host bounds, so the recorded layer aligns with this one.
+        val barPanel = state.barSurfaceBackdrop.value
+        val lensSource = rememberCombinedBackdrop(page, barPanel ?: page)
+        val appearance = LocalGlassAppearance.current
+        val colors = LocalGlassColors.current
+        val light = !dark
+        // The lens Box must NOT be the composition root: ComposeView measures the
+        // root with the host's exact constraints, which overrides .size() and
+        // stretches the lens to the whole bar. Wrap it in a filling parent so the
+        // inner Box gets loose constraints and its .size() is honoured.
+        Box(Modifier.fillMaxSize()) {
+            // Resting-size frame pinned to the lens slot; the grown glass inside
+            // is centred so it overhangs the bar top+bottom symmetrically.
+            Box(
+                Modifier
+                    .offset {
+                        IntOffset(
+                            state.dropletTranslationX.value.roundToInt(),
+                            state.dropletTop.value.roundToInt())
+                    }
+                    .size(
+                        width = with(density) { width.toDp() },
+                        height = with(density) { height.toDp() }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.requiredSize(
+                        width = with(density) { effW.toDp() },
+                        height = with(density) { effH.toDp() },
+                    )
+                        .then(if (DEBUG_EDGE) Modifier.border(5.dp, Color(0xFF00FF00), Capsule()) else Modifier)
+                        .graphicsLayer {
+                            scaleX = barScale
+                            scaleY = barScale
+                        }
+                        // Spec indicator (GlassBottomBar.kt:963-997): a refraction
+                        // lens over the lifted content when the device supports it,
+                        // otherwise a flat 10% black/white tint lerped to the
+                        // container. Not a navigationGlassBackground fill.
+                        // The spec lifts tabsBackdrop - the tab row recorded inside
+                        // the glass surface - so at rest the lens is the opaque
+                        // frosted idle body (nativeControlResting: matrix-tinted
+                        // blur, alpha 1) with only glyphs over it. Here the host's
+                        // native bar already sits on top and keeps those glyphs
+                        // crisp, so a lifted copy would double-draw them; lifting
+                        // the whole page instead paints a sharp unwarped window
+                        // through the resting lens (the shader overlays
+                        // liftedContent as-is at rest). No lifted copy: the
+                        // frosted body is the resting material.
+                        .drawPlainBackdrop(
+                            backdrop =
+                                if (appearance.usesRefraction) lensSource
+                                else emptyBackdrop(),
+                            shape = { Capsule() },
+                            effects = {
+                                if (appearance.usesRefraction) {
+                                    nativeControlLens(
+                                        style = NativeControlLensStyle.TabBarIndicator,
+                                        liftProgress = press,
+                                        isDark = !light,
+                                        liftedContent = null,
+                                    )
+                                }
+                            },
+                            onDrawSurface = {
+                                if (!appearance.usesRefraction) {
+                                    val base = if (light) {
+                                        Color.Black.copy(alpha = 0.10f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.10f)
+                                    }
+                                    drawRect(base)
+                                }
+                            },
+                        ))
+            }
+        }
+    }
+}

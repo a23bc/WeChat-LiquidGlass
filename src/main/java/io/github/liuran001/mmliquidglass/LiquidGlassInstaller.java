@@ -77,8 +77,8 @@ final class LiquidGlassInstaller {
     private static WeakReference<View> sBlurLayerRef = new WeakReference<>(null);
     private static WeakReference<View> sHairlineRef = new WeakReference<>(null);
     private static boolean sBlurRelit;
-    /** Droplet's resting Y inside the host, before WeChat's bar offset. */
-    private static float sDropletBaseY;
+    /** The Glasmio overlay state feeding pill and droplet; null until attached. */
+    private static GlasmioOverlayState sOverlayState;
     /** Geometry the droplet's size and offset were last computed against. */
     private static int sDropletGeometryKey;
     private static boolean sDropletLogged;
@@ -218,7 +218,7 @@ final class LiquidGlassInstaller {
         sNavBgRef = new WeakReference<>(null);
         sBlurRelit = false;
         sLastIndex = -1;
-        sDropletBaseY = 0f;
+        sOverlayState = null;
         sDropletGeometryKey = 0;
         sDropletLogged = false;
         sPaddedScrollers.clear();
@@ -287,9 +287,15 @@ final class LiquidGlassInstaller {
         int shadowPad = host.shadowPad();
 
         TabGeometrySnapshot geometry = new TabGeometrySnapshot(tabView, tabRow);
+        // The glass layers fill whatever the host measures them at, so a
+        // WRAP_CONTENT host would stretch to the whole screen on the first
+        // compose pass. Pin the height to the bar whenever it is known; a
+        // bar that was not laid out yet is re-pinned from syncDropletSize.
+        // Glasmio portrait capsule height = NavigationBarSurfaceHeight = 58dp
+        // (GlassBottomBar.kt:148); the native bar centres inside that band.
         FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Math.round(density * 58f) + shadowPad * 2,
                 android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
         // The navigation inset only counts once the window reaches under it —
         // either because extendUnderNavBar grew it or because the app already
@@ -304,7 +310,7 @@ final class LiquidGlassInstaller {
         FrameLayout.LayoutParams tabLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 barHeight > 0 ? barHeight : ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.TOP | android.view.Gravity.FILL_HORIZONTAL);
+                android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.FILL_HORIZONTAL);
 
         // The native bar must never be left detached. All potentially failing
         // setup above runs while it still belongs to the app; this small
@@ -322,11 +328,9 @@ final class LiquidGlassInstaller {
 
         try {
             dropNavReserve(tabView);
-            int barWidth = hugContentWidth(tabRow, density);
-            if (barWidth > 0) {
-                hostLp.width = barWidth + shadowPad * 2;
-                host.setLayoutParams(hostLp);
-            }
+            // Glasmio portrait bottom-bar geometry, shared with the QQ
+            // topology refresh so both hosts end up with identical bars.
+            applyGlasmioBarGeometry(host, tabRow, density);
         } catch (Throwable t) {
             try {
                 geometry.restore(density);
@@ -1270,19 +1274,24 @@ final class LiquidGlassInstaller {
         // Only worth computing while the bar is actually moving.
         host.setTranslationY(ty == 0f ? 0f : hideShortfall(host, tabView) * ty);
 
+        // The glass and droplet layers are plain views as far as the platform
+        // is concerned — they happen to host Compose content — so sliding and
+        // fading them is the same View transform it always was. The Glasmio
+        // drop shadow rides the pill layer and follows along for free.
         View glass = sGlassRef.get();
-        if (glass != null && glass.getTranslationY() != ty) {
-            glass.setTranslationY(ty);
+        if (glass != null) {
+            if (glass.getTranslationY() != ty) {
+                glass.setTranslationY(ty);
+            }
+            glass.setAlpha(gone ? 0f : alpha);
         }
         View droplet = sDropletRef.get();
         if (droplet != null) {
-            droplet.setTranslationY(sDropletBaseY + ty);
+            if (droplet.getTranslationY() != ty) {
+                droplet.setTranslationY(ty);
+            }
             droplet.setAlpha(gone ? 0f : alpha);
         }
-        if (glass != null) {
-            glass.setAlpha(gone ? 0f : alpha);
-        }
-        host.setShadowOffsetY(gone ? Float.MAX_VALUE : ty, alpha);
     }
 
     /** Puts a layer back to GONE if the app re-showed it; reports once. */
@@ -1490,6 +1499,57 @@ final class LiquidGlassInstaller {
         return true;
     }
 
+    /**
+     * Applies the Glasmio portrait bottom-bar geometry to a live host.
+     *
+     * <p>The capsule spans the screen width minus the 20dp side margins
+     * ({@code GlasmioAdaptiveNavigationDefaults.PortraitLayoutSideMargin});
+     * tabs are weighted to equal per-tab widths and start 4dp inside the
+     * capsule edge ({@code NavigationBarContentInset}). The host is inflated
+     * by the shadow padding on every side so the capsule lands on the margin.
+     * Shared by the initial install and the QQ topology refresh so both host
+     * apps end up with byte-identical bar geometry.
+     */
+    private static void applyGlasmioBarGeometry(LiquidGlassHostLayout host,
+            ViewGroup tabRow, float density) {
+        int shadowPad = host.shadowPad();
+        int sideMarginPx = Math.round(density * 20f);
+        int displayW = host.getResources().getDisplayMetrics().widthPixels;
+        int hostWidth = displayW - sideMarginPx * 2 + shadowPad * 2;
+
+        ViewGroup.LayoutParams hostLp = host.getLayoutParams();
+        if (hostLp != null && hostLp.width != hostWidth) {
+            hostLp.width = hostWidth;
+            host.setLayoutParams(hostLp);
+        }
+
+        int innerW = hostWidth - shadowPad * 2;
+        int visibleTabs = 0;
+        for (int i = 0; i < tabRow.getChildCount(); i++) {
+            if (tabRow.getChildAt(i).getVisibility() != View.GONE) {
+                visibleTabs++;
+            }
+        }
+        if (visibleTabs <= 0) {
+            return;
+        }
+        int contentInset = Math.round(density * 4f);
+        int perTab = (innerW - contentInset * 2) / visibleTabs;
+        tabRow.setPadding(contentInset, 0, contentInset, 0);
+        for (int i = 0; i < tabRow.getChildCount(); i++) {
+            View c = tabRow.getChildAt(i);
+            if (c.getVisibility() == View.GONE) {
+                continue;
+            }
+            ViewGroup.LayoutParams clp = c.getLayoutParams();
+            if (clp != null) {
+                clp.width = perTab;
+                c.setLayoutParams(clp);
+            }
+        }
+        tabRow.requestLayout();
+    }
+
     /** Re-hugs and rebinds a bottom bar after its tab topology changes. */
     private static void refreshTabStructure(LiquidGlassHostLayout host) {
         try {
@@ -1519,23 +1579,11 @@ final class LiquidGlassInstaller {
                 tabView.setLayoutParams(tabLp);
             }
             float density = host.getResources().getDisplayMetrics().density;
-            int barWidth = hugContentWidth(tabRow, density);
-            if (barWidth <= 0) {
-                return; // not laid out yet; leave the old signature so we retry
-            }
+            applyGlasmioBarGeometry(host, tabRow, density);
             ViewGroup.LayoutParams lp = host.getLayoutParams();
-            int desired = barWidth + host.shadowPad() * 2;
-            if (lp != null && lp.width != desired) {
-                lp.width = desired;
-                host.setLayoutParams(lp);
-            }
 
             sTabRowRef = new WeakReference<>(tabRow);
             sTabStructureSignature = tabStructureSignature(tabRow);
-            View droplet = sDropletRef.get();
-            if (droplet instanceof DropletPanel) {
-                ((DropletPanel) droplet).setTabRow(tabRow);
-            }
             if (sDrag != null) {
                 sDrag.setTabRow(tabRow);
             }
@@ -2194,67 +2242,49 @@ final class LiquidGlassInstaller {
 
     private static void attachRenderer(Context ctx, LiquidGlassHostLayout host,
                                        ViewGroup backdrop, float density) {
-        // RenderNode capture and RenderEffect blur are Android 12; below that
-        // the host's own software frost is all there is.
-        if (Build.VERSION.SDK_INT < LiquidGlassPanel.MIN_SDK) {
-            LiquidGlassModule.log(android.util.Log.INFO,
-                    "SDK < " + LiquidGlassPanel.MIN_SDK
-                            + ", staying on the legacy frost path");
-            return;
-        }
         try {
-            boolean night = isNight(ctx);
+            GlasmioOverlayState state = new GlasmioOverlayState();
+            state.dark.setValue(isNight(ctx));
+            host.setOverlayState(state);
+            sOverlayState = state;
 
-            // The glass surface is a direct port of KernelSU's effect stack,
-            // see LiquidGlassPanel.
-            final LiquidGlassPanel glass =
-                    new LiquidGlassPanel(ctx, backdrop, density, night);
-            host.addView(glass, 0, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
-
-            // The droplet goes on top of the tabs, not under them: it refracts a
-            // separately drawn, enlarged copy of the tab row, and that refracted
-            // copy is what should be visible inside it — same as KernelSU.
-            final DropletPanel droplet = new DropletPanel(
-                    ctx, backdrop, sTabRowRef.get(), density, night);
-            droplet.setVisibility(View.INVISIBLE);
-            host.addView(droplet, new FrameLayout.LayoutParams(0, 0,
-                    android.view.Gravity.TOP | android.view.Gravity.START));
-            droplet.setPill(glass);
+            // Pill glass under the app's own bar; the droplet lens on top of
+            // it, refracting a separately drawn enlarged copy of the tab row —
+            // the same arrangement KernelSU used, rendered by Glasmio's
+            // navigation glass (pinned release tag) instead of hand-written
+            // AGSL shaders.
+            View glass = GlasmioOverlay.attachPill(host, state,
+                    () -> sPagerRef.get());
+            sGlassRef = new WeakReference<>(glass);
+            // The selection lens (Glasmio indicator): a per-tab capsule under
+            // the app's glyphs. Re-added per user request; sized to one tab.
+            View droplet = GlasmioOverlay.attachDroplet(
+                    host, state, () -> sPagerRef.get(), () -> sTabRowRef.get());
             sDropletRef = new WeakReference<>(droplet);
-            // The droplet scales past the pill's bounds while held (78/56). Both
-            // flags matter: FrameLayout defaults clipToPadding to true, and the
-            // host carries 14dp of shadow padding — that alone was shearing off
+            // The app's own bar must be the topmost child so its icons, badges
+            // and labels stay crisp over both glass layers. Glasmio's own
+            // navigation renders the glyphs on top of the material; leaving the
+            // bar under the droplet lens lets the lens's resting frost cover
+            // them into a slab.
+            View bar = sTabViewRef.get();
+            if (bar != null) {
+                host.bringChildToFront(bar);
+            }
+            // The droplet scales past the pill's bounds while held (78/56),
+            // and the glass shadow draws into the padding band. Both flags
+            // matter: FrameLayout defaults clipToPadding to true, and the host
+            // carries 14dp of shadow padding — that alone was shearing off
             // exactly the overflow we wanted to show.
             host.setClipChildren(false);
             host.setClipToPadding(false);
-            sGlassRef = new WeakReference<>(glass);
-
-            host.setGlassTuner(new LiquidGlassHostLayout.GlassTuner() {
-                @Override
-                public void onSize(int w, int h, float cornerRadius) {
-                    glass.invalidate();
-                }
-
-                @Override
-                public void onTheme(boolean dark) {
-                    glass.setTheme(dark);
-                    droplet.setTheme(dark);
-                }
-            });
-
             ViewGroup tabRow = sTabRowRef.get();
             if (tabRow != null) {
-                sDrag = new DropletDragController(droplet, tabRow, density, night);
-                sDrag.setPill(glass);
-                sDrag.setHost(host);
+                sDrag = new DropletDragController(state, host, tabRow, density);
                 host.setDragHandler(sDrag);
             }
 
             LiquidGlassModule.log(android.util.Log.INFO,
-                    "renderer=KernelSU-style glass (saturation+blur"
-                            + (glass.hasLens() ? "+SDF refraction)" : ", no lens)")
+                    "renderer=Glasmio navigation glass (pill + droplet)"
                             + " drag=" + (tabRow != null));
         } catch (Throwable t) {
             LiquidGlassModule.logErr("glass renderer unavailable", t);
@@ -2317,6 +2347,30 @@ final class LiquidGlassInstaller {
     }
 
     /**
+     * The glass layers fill whatever the host measures them at, so an
+     * install that ran before the bar's first layout would leave the
+     * WRAP_CONTENT host free to stretch to the whole screen. Once the bar
+     * reports a real height, pin the host to it the way install() would.
+     */
+    private static void pinHostHeight(LiquidGlassHostLayout host, ViewGroup tabRow) {
+        ViewGroup.LayoutParams raw = host.getLayoutParams();
+        if (!(raw instanceof FrameLayout.LayoutParams lp)
+                || lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            return;
+        }
+        View bar = sTabViewRef.get();
+        if (bar == null || bar.getHeight() <= 0) {
+            return;
+        }
+        int barHeight = contentBarHeight(tabRow, bar.getHeight());
+        if (barHeight <= 0) {
+            return;
+        }
+        lp.height = barHeight + host.shadowPad() * 2;
+        host.setLayoutParams(lp);
+    }
+
+    /**
      * Sizes and vertically places the droplet for the given tab. Horizontal
      * position and all motion belong to {@link DropletDragController}'s springs.
      *
@@ -2330,10 +2384,14 @@ final class LiquidGlassInstaller {
      */
     private static void syncDropletSize(int index) {
         try {
-            View droplet = sDropletRef.get();
+            GlasmioOverlayState state = sOverlayState;
             ViewGroup tabRow = sTabRowRef.get();
             LiquidGlassHostLayout host = sHostRef.get();
-            if (droplet == null || tabRow == null || host == null || index < 0) {
+            if (state == null || tabRow == null || host == null) {
+                return;
+            }
+            pinHostHeight(host, tabRow);
+            if (index < 0) {
                 return;
             }
             View tab = TabBarBridge.tabAt(tabRow, index);
@@ -2348,35 +2406,39 @@ final class LiquidGlassInstaller {
                 return;
             }
             float density = host.getResources().getDisplayMetrics().density;
-            // KernelSU sizes the droplet to the full tab column: width = tabWidth,
-            // height = bar height - 2 * 4dp padding.
             int inset = Math.round(density * 4f);
-            int w = tab.getWidth();
-            // The column can measure taller than the pill — QQ lays its tabs out
-            // at the old docked height and lets the bar clip them — so the
-            // droplet is held inside the pill rather than hanging out of its
-            // bottom edge.
-            int slot = Math.min(tab.getHeight(), pillBottom - pillTop);
-            int h = slot - inset * 2;
+            int visible = 0;
+            for (int i = 0; i < tabRow.getChildCount(); i++) {
+                if (tabRow.getChildAt(i).getVisibility() != View.GONE) visible++;
+            }
+            if (visible <= 0) {
+                visible = 1;
+            }
+            // Lens width = the single-tab allocation the row hands out
+            // (rowWidth - 2*4dp content inset) / visible, so the lens hugs its
+            // tab exactly and its left edge lands on the tab's left edge.
+            int w = (tabRow.getWidth() - inset * 2) / visible;
+            // Bar inner width feeds the press-puff denominator in the overlay.
+            state.barWidth.setValue((float) tabRow.getWidth());
+            // Glasmio lens height = itemHeight = surfaceHeight - 2*4dp = 50dp,
+            // sitting 4dp inside the 58dp capsule top and bottom.
+            int h = Math.round(density * 50f);
             if (w <= 0 || h <= 0) {
                 return;
             }
-            int top = sPos[1] + inset;
-            if (top + h > pillBottom) {
-                top = pillBottom - h;
-            }
-            if (top < pillTop) {
-                top = pillTop;
-            }
-            ViewGroup.LayoutParams lp = droplet.getLayoutParams();
-            if (lp.width != w || lp.height != h) {
-                lp.width = w;
-                lp.height = h;
-                droplet.setLayoutParams(lp);
-            }
-            sDropletBaseY = top - pillTop;
-            droplet.setTranslationY(sDropletBaseY);
-            droplet.setVisibility(View.VISIBLE);
+            // Center the indicator capsule in the pill's inner box.
+            int top = pillTop + Math.round(density * 4f);
+            // Horizontal: centre the lens on the selected tab's centre.
+            int tabCenterInHost = sPos[0] + tab.getWidth() / 2;
+            state.dropletWidth.setValue((float) w);
+            state.dropletHeight.setValue((float) h);
+            state.dropletTranslationX.setValue(
+                    (float) (tabCenterInHost - w / 2 - host.getPaddingLeft()));
+            // The composition's canvas starts at the host's inner box; the
+            // bar's own slide is a View transform on the layer, applied on
+            // top of this.
+            state.dropletTop.setValue((float) (top - pillTop));
+            state.dropletVisible.setValue(true);
             sDropletGeometryKey = dropletGeometryKey(host, tab);
             if (!sDropletLogged) {
                 sDropletLogged = true;

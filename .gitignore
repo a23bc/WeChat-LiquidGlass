@@ -1,7 +1,11 @@
 build/
+.kotlin/
 tools/
-tools
+.gradle/
+local.properties
 *.apk
 *.idsig
 *.keystore
 *.jks
+AGENTS.md
+scratch/

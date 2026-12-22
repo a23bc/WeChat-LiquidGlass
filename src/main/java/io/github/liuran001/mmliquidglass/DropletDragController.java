@@ -23,6 +23,10 @@ import java.lang.ref.WeakReference;
  * scaleY   spring(0.7,  250)
  * </pre>
  *
+ * <p>Rendering is Glasmio's (see {@link GlasmioOverlay}); this class only
+ * integrates the springs and writes their output into
+ * {@link GlasmioOverlayState} for the composition to pick up.
+ *
  * <p>Two details matter as much as the numbers. Position is tracked in
  * <em>tab units</em> (0..N-1) rather than pixels, so velocity normalises by the
  * tab count and feels identical on any screen. And release waits: the scale only
@@ -52,13 +56,11 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
      */
     private static final float PILL_GROWTH_DP = 8f;
 
-    private WeakReference<View> mPillRef = new WeakReference<>(null);
-    private WeakReference<View> mHostRef = new WeakReference<>(null);
-    private final WeakReference<View> mDropletRef;
+    private final GlasmioOverlayState mState;
+    private final WeakReference<View> mHostRef;
     private WeakReference<ViewGroup> mTabRowRef;
     private final int mTouchSlop;
     private final float mDensity;
-    private final boolean mNight;
     private final Spring mValue;
     private final Spring mVelocity;
     private final Spring mPress;
@@ -81,29 +83,20 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
     private long mLastSampleMs;
     private float mLastSampleValue;
 
-    void setPill(View pill) {
-        mPillRef = new WeakReference<>(pill);
-    }
-
     /**
-     * The container the growth is applied to.
-     *
-     * <p>KernelSU puts its 16dp growth on the glass layer alone, leaving the tab
-     * icons at their laid-out size. On a full-width bar that reads as the pill
-     * breathing; on WeChat's hugged, much narrower pill the same 16dp is a far
-     * larger fraction, and the tabs visibly fail to follow. Growing the host
-     * instead keeps glass, tabs and droplet locked together.
+     * @param host the container the press growth is applied to. KernelSU puts
+     *            its growth on the glass layer alone, leaving the tab icons at
+     *            their laid-out size; on WeChat's hugged, much narrower pill
+     *            the tabs visibly fail to follow. Growing the host instead
+     *            keeps glass, tabs and droplet locked together.
      */
-    void setHost(View host) {
+    DropletDragController(GlasmioOverlayState state, View host,
+                          ViewGroup tabRow, float density) {
+        mState = state;
         mHostRef = new WeakReference<>(host);
-    }
-
-    DropletDragController(View droplet, ViewGroup tabRow, float density, boolean night) {
-        mDropletRef = new WeakReference<>(droplet);
         mTabRowRef = new WeakReference<>(tabRow);
-        mTouchSlop = ViewConfiguration.get(droplet.getContext()).getScaledTouchSlop();
+        mTouchSlop = ViewConfiguration.get(host.getContext()).getScaledTouchSlop();
         mDensity = density;
-        mNight = night;
 
         float visibility = 0.001f;
         mValue = new Spring(1f, 1000f, visibility, 0f);
@@ -181,8 +174,10 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
                 mDownX = ev.getX();
                 mDownY = ev.getY();
                 mDragging = false;
-                boolean over = overDroplet(ev);
-                if (over) {
+                // Glasmio gives the bar immediate press feedback on touch-down
+                // anywhere on the bar (not only over the lens); the lens lift
+                // and the bar puff share this press progress.
+                if (mState.dropletVisible.getValue()) {
                     press();
                     schedule();
                 }
@@ -192,8 +187,7 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
                 if (mDragging) {
                     return true;
                 }
-                View droplet = mDropletRef.get();
-                if (droplet == null || droplet.getVisibility() != View.VISIBLE) {
+                if (!mState.dropletVisible.getValue()) {
                     return false;
                 }
                 float dx = ev.getX() - mDownX;
@@ -255,19 +249,18 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
     }
 
     private boolean overDroplet(MotionEvent ev) {
-        View droplet = mDropletRef.get();
-        if (droplet == null || droplet.getVisibility() != View.VISIBLE) {
+        if (!mState.dropletVisible.getValue()) {
             return false;
         }
-        // getTranslationX() is an offset from the laid-out position, and that
-        // position already carries the host's shadow padding — comparing it
-        // directly against a host-relative touch x missed by that padding, so
-        // pressing the droplet never registered.
-        float x = ev.getX();
-        float left = droplet.getLeft() + droplet.getTranslationX();
-        ViewGroup.LayoutParams lp = droplet.getLayoutParams();
-        float width = lp != null && lp.width > 0 ? lp.width : droplet.getWidth();
-        return x >= left && x <= left + width;
+        // State coordinates live in the host's inner box, while touch
+        // coordinates include the shadow padding — undo the padding here, or
+        // pressing the droplet never registers.
+        View host = mHostRef.get();
+        float pad = host != null ? host.getPaddingLeft() : 0f;
+        float x = ev.getX() - pad;
+        float left = mState.dropletTranslationX.getValue();
+        float width = mState.dropletWidth.getValue();
+        return width > 0f && x >= left && x <= left + width;
     }
 
     /* ---------------- press / release ---------------- */
@@ -363,9 +356,8 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
     /* ---------------- apply ---------------- */
 
     private void apply() {
-        View droplet = mDropletRef.get();
         ViewGroup tabRow = mTabRowRef.get();
-        if (droplet == null || tabRow == null || TabBarBridge.tabCount(tabRow) == 0) {
+        if (tabRow == null || TabBarBridge.tabCount(tabRow) == 0) {
             return;
         }
         float tabWidth = tabWidth(tabRow);
@@ -373,16 +365,18 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
             return;
         }
         // Centre using the laid-out width, not getWidth(): the droplet is sized
-        // through LayoutParams and getWidth() still reads 0 until the next layout
-        // pass, which parked it half a tab off on the first frame after launch.
+        // through state and reads 0 until the next placement pass, which
+        // parked it half a tab off on the first frame after launch.
+        float dropletW = mState.dropletWidth.getValue();
+        if (dropletW <= 0f) {
+            return;
+        }
         View first = TabBarBridge.tabAt(tabRow, 0);
         if (first == null) {
             return;
         }
-        ViewGroup.LayoutParams lp = droplet.getLayoutParams();
-        float dropletW = lp != null && lp.width > 0 ? lp.width : droplet.getWidth();
         float originX = originInHost(tabRow, first, dropletW);
-        droplet.setTranslationX(originX + mValue.value() * tabWidth);
+        mState.dropletTranslationX.setValue(originX + mValue.value() * tabWidth);
 
         // KernelSU:
         //   scaleX /= 1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f)
@@ -390,38 +384,21 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
         float v = mVelocity.value() / 10f;
         float along = clamp(v * 0.75f, -STRETCH_LIMIT, STRETCH_LIMIT);
         float across = clamp(v * 0.25f, -STRETCH_LIMIT, STRETCH_LIMIT);
-        droplet.setScaleX(mScaleX.value() / (1f - along));
-        droplet.setScaleY(mScaleY.value() * (1f - across));
+        mState.dropletScaleX.setValue(mScaleX.value() / (1f - along));
+        mState.dropletScaleY.setValue(mScaleY.value() * (1f - across));
 
-        // The lens, its wash and the inner shadow all ride on press progress.
+        // The lens fade-in rides the same progress the Glasmio material reads.
         float p = mPress.value();
-        if (droplet instanceof DropletPanel) {
-            DropletPanel panel = (DropletPanel) droplet;
-            panel.setProgress(p);
-            // The droplet slides via translationX, which does not redraw it —
-            // re-capture every frame so the refraction tracks what it passes over.
-            panel.refresh();
-        }
-        // KernelSU grows the whole pill a little while dragging, and rides a
-        // highlight that follows the droplet across it.
-        View pill = mPillRef.get();
-        if (pill != null && pill.getWidth() > 0) {
-            float grow = 1f + (PILL_GROWTH_DP * mDensity / pill.getWidth()) * p;
-            View host = mHostRef.get();
-            View grown = host != null ? host : pill;
-            grown.setScaleX(grow);
-            grown.setScaleY(grow);
-            if (grown != pill && pill.getScaleX() != 1f) {
-                pill.setScaleX(1f);
-                pill.setScaleY(1f);
-            }
-            if (pill instanceof LiquidGlassPanel) {
-                // Droplet centre in the pill's own coordinates. translationX is
-                // an offset from the laid-out left, and that left already carries
-                // the host's shadow padding, so both sides need it.
-                float centre = droplet.getLeft() + droplet.getTranslationX()
-                        + dropletW * 0.5f - pill.getLeft();
-                ((LiquidGlassPanel) pill).setInteraction(p, centre);
+        mState.pressProgress.setValue(p);
+        // KernelSU grows the whole pill a little while dragging. The host
+        // carries the growth so glass, droplet and the app's tabs ride along.
+        View host = mHostRef.get();
+        if (host != null) {
+            float inner = host.getWidth() - host.getPaddingLeft() * 2;
+            if (inner > 0f) {
+                float grow = 1f + (PILL_GROWTH_DP * mDensity / inner) * p;
+                host.setScaleX(grow);
+                host.setScaleY(grow);
             }
         }
         applyFocusZoom(tabRow, p);
@@ -431,9 +408,10 @@ final class DropletDragController implements LiquidGlassHostLayout.DragHandler {
      * Keeps each individual tab at its natural size.
      *
      * <p>KernelSU does not scale the tabs one by one — the enlarged icon you see
-     * while dragging is the separately drawn 1.2× copy that the droplet refracts
-     * (see {@link DropletPanel}). Scaling the real tabs as well would double it.
-     * The bar-wide growth is a different thing and rides on the host.
+     * while dragging is the separately drawn 1.1× copy that the droplet
+     * refracts (see {@link GlasmioOverlay}). Scaling the real tabs as well
+     * would double it. The bar-wide growth is a different thing and rides on
+     * the host.
      */
     private void applyFocusZoom(ViewGroup tabRow, float p) {
         for (int i = 0; i < tabRow.getChildCount(); i++) {
