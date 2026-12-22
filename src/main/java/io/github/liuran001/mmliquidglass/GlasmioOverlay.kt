@@ -300,7 +300,29 @@ object GlasmioOverlay {
         var capturedX = 0
         var capturedY = 0
         var capturedScale = 1f
+        var capturedScrollX = 0
+        var capturedScrollY = 0
+        var capturedTransX = 0f
+        var capturedTransY = 0f
         val probe = IntArray(2)
+        // The host slides pages with raw scroll/translation that never dirties
+        // the pager's display list (WeChat's pager is the case in point), so
+        // isDirty() alone leaves the capture stale for the whole swipe and the
+        // glass only refreshes once the switch settles. Watch the transforms.
+        fun pagerMoved(p: ViewGroup): Boolean {
+            return p.scrollX != capturedScrollX || p.scrollY != capturedScrollY
+                    || p.translationX != capturedTransX || p.translationY != capturedTransY
+        }
+        val preDraw = ViewTreeObserver.OnPreDrawListener {
+            val p = pager()
+            if (p != null && view.width > 0 && view.isShown && p.isShown
+                && pagerMoved(p)) {
+                // Tick the glass view every frame the pager moves so the draw
+                // listener below re-records in this very frame.
+                view.invalidate()
+            }
+            true
+        }
         val listener = ViewTreeObserver.OnDrawListener {
             val pagerView = pager()
             if (pagerView == null || view.width <= 0 || !view.isShown
@@ -311,6 +333,7 @@ object GlasmioOverlay {
                 return@OnDrawListener
             }
             var stale = !captured || !recapturedLastFrame || pagerView.isDirty()
+                    || pagerMoved(pagerView)
             if (!stale) {
                 ViewGeom.unscaledScreenPos(view, probe)
                 stale = probe[0] != capturedX || probe[1] != capturedY ||
@@ -321,6 +344,10 @@ object GlasmioOverlay {
                 capturedX = probe[0]
                 capturedY = probe[1]
                 capturedScale = ViewGeom.cumulativeScale(view)
+                capturedScrollX = pagerView.scrollX
+                capturedScrollY = pagerView.scrollY
+                capturedTransX = pagerView.translationX
+                capturedTransY = pagerView.translationY
                 captured = true
                 recapturedLastFrame = true
                 view.invalidate()
@@ -328,6 +355,7 @@ object GlasmioOverlay {
                 recapturedLastFrame = false
             }
         }
+        view.viewTreeObserver.addOnPreDrawListener(preDraw)
         view.viewTreeObserver.addOnDrawListener(listener)
     }
 }
