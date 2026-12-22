@@ -97,6 +97,7 @@ class LiquidGlassInstaller private constructor() {
             // Walk from the activity root, not the pager: at the end of the
             // list WeChat may hang the fold row outside the ViewPager page.
             val toggle = findFoldToggle(root, rootLoc[1], pillTop) ?: return
+            sFoldPinToggle = WeakReference(toggle)
             val loc = IntArray(2)
             toggle.getLocationOnScreen(loc)
             val bottom = (loc[1] - rootLoc[1] + toggle.getHeight()).toFloat()
@@ -105,6 +106,7 @@ class LiquidGlassInstaller private constructor() {
             if (desired != toggle.translationY) {
                 toggle.translationY = desired
             }
+            sFoldPinLastTy = toggle.translationY
         }
 
         /**
@@ -370,6 +372,12 @@ class LiquidGlassInstaller private constructor() {
             sDropletGeometryKey = 0
             sDropletLogged = false
             sPaddedScrollers.clear()
+            sScrollPrevTops.clear()
+            sFoldPinToggle = null
+            sFoldPinLastTy = 0f
+            sFoldPinLastTop = Int.MIN_VALUE
+            sFoldPinTopStable = 0
+            sListScrollingMs = 0L
             sScrollerPad = 0
             sPageBarDisagreeSinceMs = 0L
             LiquidGlassModule.log(android.util.Log.INFO,
@@ -945,6 +953,13 @@ class LiquidGlassInstaller private constructor() {
          * the white block that appears over the content partway through a scroll.
          */
         private val sPaddedScrollers = ArrayList<WeakReference<ViewGroup>>()
+        // Parallel to sPaddedScrollers: last-seen first-child top per
+        // scroller, so the per-frame path can tell "the list is moving"
+        // without a scroll-listener dependency.
+        private val sScrollPrevTops = ArrayList<Int>()
+        // Uptime of the last observed scroll motion; the fold pin is only
+        // allowed while the list (or its fling tail) is moving.
+        private var sListScrollingMs = 0L
         private var sScrollerPad = 0
         private const val MAX_TRACKED_SCROLLERS = 16
 
@@ -977,8 +992,81 @@ class LiquidGlassInstaller private constructor() {
             }
             if (sPaddedScrollers.size >= MAX_TRACKED_SCROLLERS) {
                 sPaddedScrollers.removeAt(0)
+                sScrollPrevTops.removeAt(0)
             }
             sPaddedScrollers.add(WeakReference(scroller))
+            sScrollPrevTops.add(0)
+        }
+
+        /**
+         * Per-frame: remember when any tracked scroller actually moved. The
+         * scroll offset itself is protected; the first child's layout top
+         * moves with every scroll pass and is public, so it carries the same
+         * signal without reflection.
+         */
+        private fun trackScrollActivity() {
+            val now = android.os.SystemClock.uptimeMillis()
+            for (i in 0 until sPaddedScrollers.size) {
+                val v = sPaddedScrollers[i].get() ?: continue
+                val first = v.getChildAt(0) ?: continue
+                if (i < sScrollPrevTops.size && first.top != sScrollPrevTops[i]) {
+                    sScrollPrevTops[i] = first.top
+                    sListScrollingMs = now
+                }
+            }
+        }
+
+        /**
+         * Frame-level pin of the fold overlay while the list moves. WeChat
+         * re-parks the overlay at the old bar top on its own passes during a
+         * scroll; the throttled guard answers too late to hide the dip, so
+         * inside the scroll window the pin runs from pre-draw -- after
+         * WeChat's write and before the draw -- on the remembered overlay,
+         * without re-walking the tree. Outside the window (fold animations)
+         * the pin stays quiet and the throttle path keeps ownership.
+         */
+        private var sFoldPinToggle: WeakReference<View>? = null
+        private var sFoldPinLastTy = 0f
+        // The pin also requires the overlay to be at rest: WeChat's fold
+        // expand/collapse animation moves the overlay's layout top frame by
+        // frame, and pinning through that animation fights it (sink dwell
+        // plus a snap at its end). A floating overlay only moves its top
+        // during such an animation, so top stability is the discriminator.
+        private var sFoldPinLastTop = Int.MIN_VALUE
+        private var sFoldPinTopStable = 0
+
+        private fun pinFoldToggleDuringScroll() {
+            if (android.os.SystemClock.uptimeMillis() - sListScrollingMs > 500L) {
+                return
+            }
+            val toggle = sFoldPinToggle?.get() ?: return
+            if (!toggle.isAttachedToWindow()) {
+                return
+            }
+            if (toggle.getTop() != sFoldPinLastTop) {
+                sFoldPinLastTop = toggle.getTop()
+                sFoldPinTopStable = 0
+                return
+            }
+            sFoldPinTopStable++
+            if (sFoldPinTopStable < 2 || toggle.translationY == sFoldPinLastTy) {
+                return
+            }
+            val host = sHostRef.get() ?: return
+            val root = host.getRootView() ?: return
+            val hostLoc = IntArray(2)
+            host.getLocationOnScreen(hostLoc)
+            val rootLoc = IntArray(2)
+            root.getLocationOnScreen(rootLoc)
+            val pillTop = hostLoc[1] + host.getPaddingTop() - rootLoc[1]
+            val loc = IntArray(2)
+            toggle.getLocationOnScreen(loc)
+            val bottom = (loc[1] - rootLoc[1] + toggle.getHeight()).toFloat()
+            val desired = pillTop - (bottom - toggle.translationY)
+            if (desired != toggle.translationY) {
+                toggle.translationY = desired
+                sFoldPinLastTy = desired
+            }
         }
 
         /**
@@ -1697,8 +1785,12 @@ class LiquidGlassInstaller private constructor() {
                 // Fold guard upkeep requests the throttle before any of the
                 // maintenance below: a busy frame returns early here, and
                 // scrolling returns early every frame, which would otherwise
-                // silence the guard for the whole scroll.
+                // silence the guard for the whole scroll. While the list
+                // moves, the frame-level pin answers WeChat's re-parks in
+                // this same pass, before the draw.
                 sFoldGuardThrottle.request()
+                trackScrollActivity()
+                pinFoldToggleDuringScroll()
                 // First, and on its own: anything below must not be able to stop the
                 // navigation bar being held clear.
                 try {
