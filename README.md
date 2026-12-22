@@ -131,4 +131,8 @@ flex 拉伸由加速度驱动（匀速不形变），越界走 UIKit 软钳制 t
 
 ## 📄 License
 
-[MIT](LICENSE)（模块自身）。依赖：Glasmio（Apache-2.0）、libxposed/api（Apache-2.0）。
+本仓库贡献与组合作品以 [GPL-3.0-only](LICENSE) 发布。衍生自
+liuran001/WeChat-LiquidGlass（上游 MIT，Copyright (c) 2026 liuran001，
+声明保留于 [LICENSES/MIT-liuran001.txt](LICENSES/MIT-liuran001.txt)；改动声明见 [NOTICE](NOTICE)）。
+依赖：Glasmio（Apache-2.0，构件自带通知）、libxposed/api（Apache-2.0）、
+androidx（Apache-2.0）；汇总见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

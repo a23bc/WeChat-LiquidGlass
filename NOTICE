@@ -1,0 +1,31 @@
+WeChat-LiquidGlass (this repository)
+Copyright (c) 2026 The respective authors (see README.md acknowledgements)
+
+This repository is a derivative work of WeChat-LiquidGlass by liuran001
+(https://github.com/liuran001/WeChat-LiquidGlass), whose module code is
+licensed under the MIT License (Copyright (c) 2026 liuran001). The upstream
+MIT license text is retained at LICENSES/MIT-liuran001.txt, and the upstream
+git history with its authorship is kept in this repository's history.
+
+Licensing of this repository
+- Contributions made in this repository (modifications and additions on top
+  of the upstream baseline) are licensed under the GNU General Public
+  License, version 3 only (see LICENSE).
+- The combined work is distributed under GPLv3 only. Distributing MIT-
+  licensed material within a GPLv3 work is permitted by the MIT terms and
+  by FSF license-compatibility (MIT is compatible with GPLv3).
+- Upstream portions remain copyright liuran001 under MIT. No copyright
+  claim is made over upstream code.
+
+Changes relative to the upstream baseline are documented in CHANGELOG.md
+and the git history.
+
+Bundled third-party material
+- Glasmio v0.1.7 (NEORUAA, Apache-2.0): Maven dependency bundled into the
+  APK; its own license and third-party notices ship inside the artifact
+  (META-INF/glasmio/glasmio-glass/{LICENSE,THIRD_PARTY_NOTICES.md}); the
+  Apache-2.0 text is retained at LICENSES/Apache-2.0.txt.
+- androidx.lifecycle (Apache-2.0): bundled into the APK; Apache-2.0 text at
+  LICENSES/Apache-2.0.txt.
+- libxposed/api (Apache-2.0): compileOnly, not bundled; credit only.
+- HeyBox-LiquidGlass (MIT): inspiration only, no code copied; credit in README.
