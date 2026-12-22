@@ -113,6 +113,14 @@ class GlasmioOverlayState {
     /** Leading-edge drift of the flex (flexDrift), px; spec GlassBottomBar.kt:947-948. */
     @JvmField val flexOffsetX = mutableFloatStateOf(0f)
 
+    /** Draw-level re-record tick: the stale-watch bumps it whenever the host's
+     *  pages move. Reading it inside the backdrop draw scopes registers the
+     *  snapshot observer that dirties the Compose layer (invalidateDraw), so
+     *  Backdrop.draw re-records; a bare View.invalidate() only replays the
+     *  cached layer (compose 1.12.1 GraphicsLayerOwnerLayer.android.kt:278-302,
+     *  AndroidComposeView.android.kt:2233-2238) and never re-records. */
+    @JvmField val backdropTick = mutableFloatStateOf(0f)
+
     /**
      * The bar surface's rendered layer (spec ownBarBackdrop, GlassBottomBar.kt:436,
      * 1026). The pill composition records it; the droplet composition folds it
@@ -146,7 +154,7 @@ object GlasmioOverlay {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT))
         ensureOwners(view)
-        attachStaleWatch(view, pager)
+        attachStaleWatch(view, state, pager)
         view.setContent { PillGlass(state, pager) }
         return view
     }
@@ -166,7 +174,7 @@ object GlasmioOverlay {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT))
         ensureOwners(view)
-        attachStaleWatch(view, pager)
+        attachStaleWatch(view, state, pager)
         view.setContent { DropletGlass(state, pager, tabs) }
         return view
     }
@@ -294,9 +302,14 @@ object GlasmioOverlay {
      * stops drawing. [View.isDirty] on the pager covers scrolling and list
      * rebuilds; the position/scale probe covers the bar being slid or grown.
      */
-    private fun attachStaleWatch(view: View, pager: () -> ViewGroup?) {
+    private fun attachStaleWatch(
+        view: View,
+        state: GlasmioOverlayState,
+        pager: () -> ViewGroup?,
+    ) {
         var captured = false
         var recapturedLastFrame = false
+        var wasMoving = false
         var capturedX = 0
         var capturedY = 0
         var capturedScale = 1f
@@ -315,11 +328,21 @@ object GlasmioOverlay {
         }
         val preDraw = ViewTreeObserver.OnPreDrawListener {
             val p = pager()
-            if (p != null && view.width > 0 && view.isShown && p.isShown
-                && pagerMoved(p)) {
-                // Tick the glass view every frame the pager moves so the draw
-                // listener below re-records in this very frame.
+            val moving = p != null && view.width > 0 && view.isShown
+                    && p.isShown && pagerMoved(p)
+            if (moving) {
+                // Tick every frame the pager moves: the snapshot write dirties
+                // the Compose layer so this frame's dispatchDraw re-records the
+                // backdrop; view.invalidate() alone only replays the cache.
+                state.backdropTick.value += 1f
                 view.invalidate()
+                if (!wasMoving) {
+                    wasMoving = true
+                    LiquidGlassModule.log(android.util.Log.INFO, "pager motion tick start")
+                }
+            } else if (wasMoving) {
+                wasMoving = false
+                LiquidGlassModule.log(android.util.Log.INFO, "pager motion tick end")
             }
             true
         }
@@ -350,6 +373,7 @@ object GlasmioOverlay {
                 capturedTransY = pagerView.translationY
                 captured = true
                 recapturedLastFrame = true
+                state.backdropTick.value += 1f
                 view.invalidate()
             } else {
                 recapturedLastFrame = false
@@ -426,6 +450,9 @@ private fun PillGlass(
             rememberNavigationInnerShadows(appearance.usesBackdrop, renderScale = 0.5f)
         val marginPx = with(density) { SAMPLE_MARGIN_DP.dp.toPx() }
         val page = rememberCanvasBackdrop {
+            // Unconditional draw-scope read: registers the snapshot observer
+            // that turns backdropTick writes into layer invalidation.
+            state.backdropTick.value
             drawNativePage(
                 anchor = view,
                 elementLeft = 0f,
@@ -561,6 +588,9 @@ private fun DropletGlass(
             )
         }
         val page = rememberCanvasBackdrop {
+            // Unconditional draw-scope read: registers the snapshot observer
+            // that turns backdropTick writes into layer invalidation.
+            state.backdropTick.value
             drawNativePage(
                 anchor = view,
                 elementLeft = tx,
