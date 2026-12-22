@@ -70,6 +70,10 @@ class DropletDragController(
     private val mPlatterOffset = LiquidMenuSpring(0.5f, 2f)
 
     private var mDragging = false
+    // Finger-down on the bar without drag slop yet: the finger still owns the
+    // lens (press glides it to the pressed tab), so a host-side selection flip
+    // landing inside that window must not yank it back to the selected tab.
+    private var mFingerDown = false
     private var mReleasePending = false
     private var mReleaseWasRequested = false
     private var mLiftedFor = 0f
@@ -140,6 +144,7 @@ class DropletDragController(
     fun setTabRow(tabRow: ViewGroup?) {
         mTabRowRef = WeakReference(tabRow)
         mDragging = false
+        mFingerDown = false
         mReleasePending = false
         mReleaseWasRequested = false
         mLiftedFor = 0f
@@ -165,7 +170,12 @@ class DropletDragController(
      * the droplet out from under the finger.
      */
     fun animateToIndex(index: Int, immediate: Boolean) {
-        if (mDragging) {
+        if (!immediate && (mDragging || mFingerDown)) {
+            // The finger owns the lens from press until release; a selection
+            // flip landing inside that window (the host's selection can lag a
+            // tap by hundreds of ms) is left for the commit path after release.
+            // The hard geometry snap (immediate) bypasses the gate, mirroring
+            // GlassBottomBar.kt:617-619 where snapTo is not isDragging-gated.
             return
         }
         val row = mTabRowRef.get()
@@ -206,6 +216,7 @@ class DropletDragController(
                 mDragFingerStartX = ev.x
                 mDragStartY = ev.y
                 mDragging = false
+                mFingerDown = true
                 // Glasmio gives the bar immediate press feedback on touch-down
                 // anywhere on the bar (not only over the lens); the lens lift
                 // and the bar puff share this press.
@@ -249,6 +260,7 @@ class DropletDragController(
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                mFingerDown = false
                 release()
                 false
             }
@@ -286,6 +298,11 @@ class DropletDragController(
                 val index = indexAt(row, fingerRowX(ev))
                 moveTo(centerOf(tabAt(row, index)), widthOf(tabAt(row, index)), false)
                 mDragging = false
+                // Mirrored from onIntercept: after the host claims the MOVE the
+                // terminal events can arrive through this path instead, and a
+                // leaked finger flag would gate post-release programmatic
+                // switches until the next DOWN->UP cycle.
+                mFingerDown = false
                 release()
                 mPlatterOffset.target(0f, PLATTER_SETTLE)
                 val tab = tabAt(row, index)
@@ -300,6 +317,7 @@ class DropletDragController(
                 val sel = selectedIndex(row)
                 moveTo(centerOf(tabAt(row, sel)), widthOf(tabAt(row, sel)), false)
                 mDragging = false
+                mFingerDown = false
                 release()
                 mPlatterOffset.target(0f, PLATTER_SETTLE)
                 true
