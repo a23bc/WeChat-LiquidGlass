@@ -46,6 +46,117 @@ class LiquidGlassInstaller private constructor() {
         private const val MAX_ATTEMPTS = 40
         private const val RETRY_DELAY_MS = 250L
 
+        /**
+         * Keeps WeChat's pinned-chat fold toggle clear of the floating glass
+         * bar. WeChat parks the toggle's overlay at the OLD native bar top --
+         * measured 2902 on a 1440x3168 screen (3168 - 266 old footprint of
+         * nav inset + bar) -- while the pill top sits at host top + padding
+         * (2866 there), leaving the overlay 36px inside the pill. The overlay
+         * floats under MainUIView, not under the scrolling row, so it never
+         * moves with the list. Self-healing translationY: each pass sets it
+         * so the overlay's bottom equals the pill top, measured against its
+         * natural (offset-free) position, so WeChat's resets and re-layouts
+         * converge.
+         */
+        private var sFoldGuardListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+        private var sFoldGuardErrLogged = false
+
+        /**
+         * Coalesces layout bursts and per-frame pre-draw requests into at
+         * most one guard pass per interval. Posted, never inline: the pass
+         * writes translationY and must not run inside the draw pass that
+         * asks for it (ClockThrottle contract).
+         */
+        private val sFoldGuardThrottle = ClockThrottle(200L) {
+            ensureFoldToggleClearsBar()
+        }
+        private fun ensureFoldToggleClearsBar() {
+            if (LiquidGlassModule.app() != HostApp.WECHAT) {
+                return
+            }
+            try {
+                ensureFoldToggleClearsBarNow()
+            } catch (t: Throwable) {
+                // A throw out of a layout or pre-draw callback must never
+                // surface in the host's own frame; log once per process.
+                if (!sFoldGuardErrLogged) {
+                    sFoldGuardErrLogged = true
+                    LiquidGlassModule.logErr("fold guard failed", t)
+                }
+            }
+        }
+
+        private fun ensureFoldToggleClearsBarNow() {
+            val host = sHostRef.get() ?: return
+            val root = host.getRootView() as? ViewGroup ?: return
+            val hostLoc = IntArray(2)
+            host.getLocationOnScreen(hostLoc)
+            val rootLoc = IntArray(2)
+            root.getLocationOnScreen(rootLoc)
+            val pillTop = hostLoc[1] + host.getPaddingTop() - rootLoc[1]
+            // Walk from the activity root, not the pager: at the end of the
+            // list WeChat may hang the fold row outside the ViewPager page.
+            val toggle = findFoldToggle(root, rootLoc[1], pillTop) ?: return
+            val loc = IntArray(2)
+            toggle.getLocationOnScreen(loc)
+            val bottom = (loc[1] - rootLoc[1] + toggle.getHeight()).toFloat()
+            val naturalBottom = bottom - toggle.translationY
+            val desired = pillTop - naturalBottom
+            if (desired != toggle.translationY) {
+                toggle.translationY = desired
+            }
+        }
+
+        /**
+         * Finds the fold toggle: DFS to the visible fold label (recycled,
+         * zero-size labels are skipped), then walk up to the first clickable
+         * ancestor -- the floating overlay WeChat nests a few LinearLayouts
+         * deep under MainUIView. Returned only when its on-screen bottom
+         * actually crosses the pill top; an overlay still above the pill is
+         * correctly placed and is left alone.
+         */
+        private fun findFoldToggle(v: View, rootY: Int, pillTop: Int, depth: Int = 0): View? {
+            if (depth > 24) {
+                return null
+            }
+            if (v is android.widget.TextView) {
+                val text = v.text?.toString() ?: ""
+                if (!text.startsWith("折叠置顶聊天") && !text.startsWith("展开置顶聊天")) {
+                    return null
+                }
+                if (v.getWidth() <= 0 || v.getHeight() <= 0) {
+                    // Recycled, off-screen row holder: not the visible toggle.
+                    return null
+                }
+                // Label found: the toggle is the first clickable ancestor.
+                // WeChat nests it a few LinearLayouts deep inside the row;
+                // the row itself is not clickable, the overlay is.
+                var pv: View? = v.parent as? View
+                while (pv != null) {
+                    if (pv.isClickable) {
+                        val plo = IntArray(2)
+                        pv.getLocationOnScreen(plo)
+                        val bottom = plo[1] - rootY + pv.getHeight()
+                        if (bottom > pillTop) {
+                            return pv
+                        }
+                        return null
+                    }
+                    pv = pv.parent as? View
+                }
+                return null
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.getChildCount()) {
+                    val hit = findFoldToggle(v.getChildAt(i), rootY, pillTop, depth + 1)
+                    if (hit != null) {
+                        return hit
+                    }
+                }
+            }
+            return null
+        }
+
         /** Scratch for on-screen positions; every use is on the UI thread. */
         private val sLoc = IntArray(2)
         /** Scratch for host-relative positions; every use is on the UI thread. */
@@ -207,6 +318,14 @@ class LiquidGlassInstaller private constructor() {
 
         /** Drops references to a previous Activity's views so a relaunch reinstalls. */
         private fun resetState() {
+            val staleHost = sHostRef.get()
+            val staleListener = sFoldGuardListener
+            if (staleListener != null) {
+                staleHost?.getRootView()?.viewTreeObserver
+                        ?.removeOnGlobalLayoutListener(staleListener)
+                sFoldGuardListener = null
+            }
+            sFoldGuardThrottle.cancel()
             sHostRef = WeakReference(null)
             sTabViewRef = WeakReference(null)
             sGlassRef = WeakReference(null)
@@ -420,6 +539,17 @@ class LiquidGlassInstaller private constructor() {
                                             + " hostH=" + host.getHeight()
                                             + " barH=" + tabView.getHeight()
                                             + " children=" + host.getChildCount())
+                            // Layout events miss WeChat's translation-only
+                            // animation pass, so the per-frame pre-draw path
+                            // requests the same throttle.
+                            val root0 = host.getRootView()
+                            if (root0 != null && sFoldGuardListener == null) {
+                                sFoldGuardListener =
+                                        ViewTreeObserver.OnGlobalLayoutListener {
+                                            sFoldGuardThrottle.request()
+                                        }
+                                root0.viewTreeObserver.addOnGlobalLayoutListener(sFoldGuardListener)
+                            }
                         }
                     })
         }
@@ -1567,6 +1697,7 @@ class LiquidGlassInstaller private constructor() {
                     // over the content it is scrolling.
                     maintainScrollerPadding()
                     sPageExtent.request()
+                    sFoldGuardThrottle.request()
                     maintainDropletGeometry()
                     val tabRow = sTabRowRef.get()
                     val sel = visibleTabSelection(tabRow)
