@@ -2672,18 +2672,18 @@ class LiquidGlassInstaller private constructor() {
                     return
                 }
                 val density = host.getResources().getDisplayMetrics().density
-                val inset = (density * 4f).roundToInt()
-                var visible = 0
-                for (i in 0 until tabRow.getChildCount()) {
-                    if (tabRow.getChildAt(i).getVisibility() != View.GONE) visible++
-                }
-                if (visible <= 0) {
-                    visible = 1
-                }
-                // Lens width = the single-tab allocation the row hands out
-                // (rowWidth - 2*4dp content inset) / visible, so the lens hugs its
-                // tab exactly and its left edge lands on the tab's left edge.
-                val w = (tabRow.getWidth() - inset * 2) / visible
+                // Spec (GlassBottomBar.kt:243-245, :191-193): the lens spans the
+                // selected tab's column exactly — the column width is the lens
+                // unit, so at the boundary tab the lens edge lands on the content
+                // edge, 4dp inside the surface. applyGlasmioBarGeometry rewrites
+                // every visible column to (innerW - 8dp)/n with a 4dp row
+                // padding, so the tab's own width IS the spec column width on
+                // both hosts. Subtracting the inset again (the previous edit)
+                // doubled the boundary gap to 8dp and left the lifted edge flush
+                // with the surface; the old (rowWidth - insets)/visible formula
+                // mis-sized QQ, whose row child count does not match the drawn
+                // tab count.
+                val w = tab.getWidth()
                 // Bar inner width feeds the press-puff denominator in the overlay.
                 state.barWidth.value = tabRow.getWidth().toFloat()
                 // Glasmio lens height = itemHeight = surfaceHeight - 2*4dp = 50dp,

@@ -543,27 +543,20 @@ private fun DropletGlass(
         // neither axis grows.
         val liftProgress = if (appearance.usesRefraction) press else 0f
         val marginPx = with(density) { SAMPLE_MARGIN_DP.dp.toPx() }
-        // Glasmio grows the lens additively on lift (+16dp per axis, centred,
-        // GlassControls.kt:105-115) so at full lift it is taller than the 58dp
-        // bar. No legacy 1.39 multiplier: that was the "too big" bug.
+        // Spec: the resting lens spans its tab column, boundary edge 4dp inside
+        // the surface (GlassBottomBar.kt:243-248). Lift adds +16dp per axis,
+        // centred (GlassControls.kt:105-115), so at full lift the boundary edge
+        // sits 4dp outside the surface — exactly the vertical overhang (50+16
+        // against 58). The press puff scales surface and lens together
+        // (indicatorBackdropLayerBlock, GlassBottomBar.kt:945-946), so it
+        // cancels in the gap and no horizontal clearance solve is needed; the
+        // old ~24dp solve made the horizontal overhang visibly wider than the
+        // vertical one, and a flat over-inset hid it by shrinking both states.
         val addPx = with(density) { 16f.dp.toPx() } * liftProgress
-        // Horizontal clearance: the bar surface puffs outward on press
-        // (panelPressScale about the bar centre), which at edge tabs pulls the
-        // bar's horizontal edge out past a mere +16dp lens spill, so the lens
-        // edge only touches instead of overhanging. Grow the lens horizontal
-        // axis enough (computed from the bar/tab widths and the puff) that at
-        // full lift the lens horizontal edge strictly exceeds the bar's.
         val liftPx = with(density) { BAR_LIFT_DP.dp.toPx() }
         val barWc = state.barWidth.value.coerceAtLeast(1f)
         val puffS = 1f + liftPx / barWc
-        val insetPx = with(density) { 4f.dp.toPx() }
-        // Horizontal overhang target: match the vertical overhang beyond the bar
-        // (~2.6-3dp at full lift), not a larger clearance.
-        val clearPx = with(density) { 3f.dp.toPx() }
-        val neededHp = (barWc - width).coerceAtLeast(0f) * (1f - 1f / puffS) +
-            2f * insetPx / puffS + 2f * clearPx / puffS
-        val hAddDp = max(16f, neededHp / density.density)
-        val addHp = with(density) { hAddDp.dp.toPx() } * liftProgress
+        val addHp = addPx
         // Spec (GlassControls.kt:105-115): the layout bounds stay at the
         // resting size; the glass placeable is measured at the grown size and
         // placed centred, so it overhangs the bar symmetrically and keeps a
