@@ -1,0 +1,10 @@
+<resources>
+    <!-- Standalone control surface: edge-to-edge, no action bar; the glass
+         layers draw their own material over whatever we paint behind. -->
+    <style name="Theme.LiquidGlass" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

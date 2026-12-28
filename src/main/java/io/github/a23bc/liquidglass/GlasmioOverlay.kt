@@ -38,6 +38,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import com.kyant.shapes.Capsule
+import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
@@ -100,6 +101,9 @@ class GlasmioOverlayState {
 
     /** Press progress 0..1; drives the lens fade-in and the pill's reaction. */
     @JvmField val pressProgress = mutableFloatStateOf(0f)
+
+    /** Normalized Clear..Tinted diffusion, mirrored from the control surface. */
+    @JvmField val glassDiffusion = mutableFloatStateOf(0.5f)
 
     /** Bar inner width in px, the denominator of the press puff scale. */
     @JvmField val barWidth = mutableFloatStateOf(0f)
@@ -437,7 +441,7 @@ private fun PillGlass(
     // module's own press state and the selected tab centre; the library's
     // renderer draws the glow.
     val interactiveHighlight = remember { InteractiveHighlight(highlightScope) }
-    GlasmioTheme(isDark = dark) {
+    GlasmioTheme(isDark = dark, appearance = GlassAppearance(glassDiffusion = state.glassDiffusion.value)) {
         val appearance = LocalGlassAppearance.current
         val colors = LocalGlassColors.current
         // Spec (GlassBottomBar.kt:429): the material context resolves the
@@ -524,7 +528,7 @@ private fun DropletGlass(
     val dark by state.dark
     val view = LocalView.current
     val density = LocalDensity.current
-    GlasmioTheme(isDark = dark) {
+    GlasmioTheme(isDark = dark, appearance = GlassAppearance(glassDiffusion = state.glassDiffusion.value)) {
         if (!state.dropletVisible.value) return@GlasmioTheme
         val appearance = LocalGlassAppearance.current
         // Spec (GlassBottomBar.kt:429): adaptive material context, same as the

@@ -2,6 +2,8 @@ package io.github.a23bc.liquidglass
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
+import io.github.neoruaa.glasmio.core.normalizeGlassDiffusion
 
 /**
  * The one tunable the bar exposes, read from the host app's own SharedPreferences.
@@ -23,11 +25,31 @@ class GlassConfig private constructor() {
         @JvmField
         var barOffsetDp: Int = 12
 
+        /**
+         * Normalized Clear-to-Tinted diffusion amount (0f..1f, 0.5f = native
+         * default), mirrored from the standalone control surface through
+         * [SettingsProvider]. The hook reads it on resume and feeds it to
+         * [GlasmioOverlayState.glassDiffusion], which the theme hands to the
+         * library as GlassAppearance.glassDiffusion.
+         */
+        @Volatile
+        @JvmField
+        var glassDiffusion: Float = 0.5f
+
         @JvmStatic
         fun load(ctx: Context) {
             try {
                 val p = ctx.getSharedPreferences(PREFS, 0)
                 barOffsetDp = p.getInt("barOffsetDp", barOffsetDp)
+                val cursor = ctx.contentResolver.query(
+                        Uri.parse("content://" + SettingsProvider.AUTHORITY + "/diffusion"),
+                        arrayOf("value"), null, null, null)
+                cursor?.use {
+                    val idx = it.getColumnIndex("value")
+                    if (it.moveToFirst() && idx >= 0) {
+                        glassDiffusion = normalizeGlassDiffusion(it.getFloat(idx))
+                    }
+                }
             } catch (t: Throwable) {
                 LiquidGlassModule.logErr("config load failed", t)
             }

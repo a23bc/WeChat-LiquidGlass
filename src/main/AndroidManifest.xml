@@ -1,8 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Host detection in the standalone surface; Android 11+ package
+         visibility hides other apps' packages without this. -->
+    <queries>
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.tencent.mobileqq" />
+    </queries>
+
     <application
         android:label="@string/app_name"
-        android:hasCode="true" />
+        android:hasCode="true">
+
+        <!-- Standalone glass-styled control surface for the module. Not part
+             of the hook path: this Activity only runs in our own process. -->
+        <!-- Cross-process settings bridge: the hook path (host process)
+             queries it on resume; the control surface writes through it. -->
+        <provider
+            android:name=".SettingsProvider"
+            android:authorities="io.github.a23bc.liquidglass.config"
+            android:exported="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.LiquidGlass" >
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
 
 </manifest>

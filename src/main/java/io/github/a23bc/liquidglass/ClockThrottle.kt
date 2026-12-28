@@ -33,8 +33,10 @@ class ClockThrottle(intervalMs: Long, action: Runnable) {
             return
         }
         mPending = true
-        val wait = mLastRunMs + mIntervalMs - SystemClock.uptimeMillis()
-        mHandler.postDelayed(mRun, max(0L, wait))
+        // r38: the wait computation moved verbatim into throttleWaitMs() below
+        // (pure, unit-testable); the Handler scheduling around it is unchanged.
+        val wait = throttleWaitMs(mLastRunMs, mIntervalMs, SystemClock.uptimeMillis())
+        mHandler.postDelayed(mRun, wait)
     }
 
     /** Drops a pending run; the next request starts afresh. */
@@ -49,3 +51,9 @@ class ClockThrottle(intervalMs: Long, action: Runnable) {
         mAction.run()
     }
 }
+
+/** Pure timing decision extracted from request(): milliseconds until the next
+ *  allowed run, clamped at zero (SystemClock.uptimeMillis is monotonic ms on
+ *  device; the clamp mirrors the original max(0L, ...) exactly). */
+internal fun throttleWaitMs(lastRunMs: Long, intervalMs: Long, nowMs: Long): Long =
+    max(0L, lastRunMs + intervalMs - nowMs)

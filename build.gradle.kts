@@ -36,9 +36,9 @@ android {
 
     buildTypes {
         release {
-            // The module APK ships minified: glasmio-icons' SfSymbol catalog
-            // dexes to ~60 MB of dead weight that R8 strips because nothing
-            // here ever draws an SfIcon. Same trade the Glasmio sample makes.
+            // The module APK ships minified with the 49-name SFCompose subset
+            // (scratch/subset_sfcompose.py) under assets/glasmio/sfcompose so the
+            // standalone UI draws real SF glyphs through Glasmio's store channel.
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -50,17 +50,35 @@ android {
     lint {
         abortOnError = false
     }
+
+    testOptions {
+        // r38 unit tests (src/test): ViewGeom's tree-walking helpers are
+        // exercised against inert fake android.view.View subclasses; the
+        // platform stubs must return default values instead of throwing
+        // "Stub!". No Robolectric, no framework mocking.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.neoruaa.glasmio:glasmio-glass:$glasmioVersion")
+    // The standalone control surface reuses the library's own controls
+    // (GlasmioCard / GlasmioSlider); same pinned version, never float.
+    implementation("io.github.neoruaa.glasmio:glasmio-ui:$glasmioVersion")
+// TEMP DEBUG dep for icon probe; remove after diagnosis.
+implementation("io.github.nevodev:sfcompose:0.1.2")
     // The ComposeView is embedded into the host app's live view tree, which
     // has no ComponentActivity behind it; a fallback LifecycleOwner is
     // installed when the tree does not carry one. The leaf artifact is
     // declared directly because the KMP root module's android variant does
     // not reliably reach the Kotlin compile classpath.
     implementation("androidx.lifecycle:lifecycle-runtime-android:2.9.4")
+    // The standalone control-surface Activity (own process, not the hook path).
+    implementation("androidx.activity:activity-compose:1.10.1")
+    // r38 unit tests: pure-JVM truth tables for the motion math / gate / scrim
+    // formulas (src/test). JUnit 4 only; the gate is gradlew testDebugUnitTest.
+    testImplementation("junit:junit:4.13.2")
 }
 
 /* ------------------------------------------------------------------ */
@@ -131,7 +149,10 @@ val injectXposedMetadata = tasks.register("injectXposedMetadata") {
                         .filter { entry ->
                             val n = entry.name
                             !n.startsWith("META-INF/xposed/") &&
-                                !n.startsWith("assets/glasmio/sfcompose/") &&
+                                !(n.startsWith("assets/glasmio/sfcompose/") &&
+                                    !n.endsWith("sfcompose/index.sfc") &&
+                                    !n.endsWith("sfcompose/names.sfc") &&
+                                    !n.endsWith("sfcompose/0.sfc")) &&
                                 !(n.startsWith("lib/") &&
                                     n.contains("glasmio_liquid_menu_sdf"))
                         }

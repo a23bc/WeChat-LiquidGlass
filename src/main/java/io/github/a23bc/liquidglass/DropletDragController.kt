@@ -589,13 +589,17 @@ class DropletDragController(
     }
 
     private fun indexAt(row: ViewGroup, rowX: Float): Int {
-        for (i in 0 until row.childCount) {
+        // r38: the span scan moved verbatim into bandIndexAt() below (pure, unit-
+        // testable); the row is flattened into parallel left/width arrays first.
+        val n = row.childCount
+        val lefts = FloatArray(n)
+        val widths = FloatArray(n)
+        for (i in 0 until n) {
             val tab = row.getChildAt(i)
-            if (rowX < tab.left + tab.width) {
-                return i
-            }
+            lefts[i] = tab.left.toFloat()
+            widths[i] = tab.width.toFloat()
         }
-        return row.childCount - 1
+        return bandIndexAt(lefts, widths, rowX)
     }
 
     private fun nearestIndex(row: ViewGroup, center: Float): Int {
@@ -694,11 +698,11 @@ private fun tabAt(row: ViewGroup?, index: Int): View? {
     return TabBarBridge.tabAt(row, index)
 }
 
-private fun centerOf(tab: View?): Float {
+internal fun centerOf(tab: View?): Float {
     return if (tab == null) 0f else tab.left + tab.width / 2f
 }
 
-private fun widthOf(tab: View?): Float {
+internal fun widthOf(tab: View?): Float {
     return if (tab == null) 0f else tab.width.toFloat()
 }
 
@@ -706,13 +710,13 @@ private fun clampIndex(row: ViewGroup?, index: Int): Int {
     return max(0, min(index, TabBarBridge.tabCount(row) - 1))
 }
 
-private fun loupeLowPassAlpha(alphaPerFrame: Float, elapsedSeconds: Float): Float {
+internal fun loupeLowPassAlpha(alphaPerFrame: Float, elapsedSeconds: Float): Float {
     val frame = clamp(elapsedSeconds, 0f, MAX_FRAME_SECONDS) / REFERENCE_FRAME_SECONDS
     return 1f - Math.pow((1f - alphaPerFrame).toDouble(), frame.toDouble()).toFloat()
 }
 
 /** IosLoupeMotion.kt:298 loupeLerp(amount, from, to) semantics. */
-private fun lerp(amount: Float, from: Float, to: Float): Float {
+internal fun lerp(amount: Float, from: Float, to: Float): Float {
     return (1f - amount) * from + amount * to
 }
 
@@ -720,11 +724,11 @@ private fun lerp(amount: Float, from: Float, to: Float): Float {
  *  spec sources (NavigationTabMotion.kt:285-288, :299-306, GlassBottomBar.kt:705)
  *  interpolate with the fraction last. Keeping both helpers explicit avoids
  *  transcribing the two spec lerp orders into one. */
-private fun lerpT(from: Float, to: Float, fraction: Float): Float {
+internal fun lerpT(from: Float, to: Float, fraction: Float): Float {
     return from + (to - from) * fraction
 }
 
-private fun loupeSoftClamp(value: Float, lower: Float, upper: Float): Float {
+internal fun loupeSoftClamp(value: Float, lower: Float, upper: Float): Float {
     val margin = (upper - lower) / 3f
     if (margin <= 0f) {
         return clamp(value, lower, upper)
@@ -757,11 +761,25 @@ private fun logNonFinite(tag: String, value: Float) {
     }
 }
 
-private fun clamp(v: Float, lo: Float, hi: Float): Float {
+internal fun clamp(v: Float, lo: Float, hi: Float): Float {
     return if (v < lo) lo else if (v > hi) hi else v
 }
 
 /** NaN-safe clamp: a non-finite value falls back to the neutral 1. */
-private fun clampFinite(v: Float, lo: Float, hi: Float): Float {
+internal fun clampFinite(v: Float, lo: Float, hi: Float): Float {
     return if (v.isFinite()) clamp(v, lo, hi) else 1f
+}
+
+/** Pure band lookup extracted from indexAt (GlassBottomBar.kt:588-597 onDrag):
+ *  the first tab whose [left, left+width) span contains rowX wins; past the last
+ *  edge it clamps to the last tab (empty row keeps the old childCount-1 = -1
+ *  sentinel). Deliberately no magnetic snap to tab centres -- the drag is
+ *  band-semantic. Covered by DropletMathTest. */
+internal fun bandIndexAt(lefts: FloatArray, widths: FloatArray, rowX: Float): Int {
+    for (i in lefts.indices) {
+        if (rowX < lefts[i] + widths[i]) {
+            return i
+        }
+    }
+    return lefts.size - 1
 }

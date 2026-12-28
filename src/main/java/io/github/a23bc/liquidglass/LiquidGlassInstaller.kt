@@ -2686,6 +2686,9 @@ class LiquidGlassInstaller private constructor() {
                 val w = tab.getWidth()
                 // Bar inner width feeds the press-puff denominator in the overlay.
                 state.barWidth.value = tabRow.getWidth().toFloat()
+                // Diffusion mirrors the standalone control surface's value;
+                // the theme hands it to the library materials.
+                state.glassDiffusion.value = GlassConfig.glassDiffusion
                 // Glasmio lens height = itemHeight = surfaceHeight - 2*4dp = 50dp,
                 // sitting 4dp inside the 58dp capsule top and bottom.
                 val h = (density * 50f).roundToInt()
