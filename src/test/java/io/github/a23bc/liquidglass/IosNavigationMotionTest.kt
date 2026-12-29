@@ -7,7 +7,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 
 /**
- * r38 item 1 group A: the iOS navigation motion math ported from Glasmio's
+ * the iOS navigation motion math ported from Glasmio's
  * IosNavigationMotion.kt:26-87 (spec source:
  * scratch/Glasmio-0.1.7-research/glasmio-scaffold/src/main/java/io/github/
  * neoruaa/glasmio/scaffold/navigation/IosNavigationMotion.kt), which now lives
@@ -33,7 +33,7 @@ class IosNavigationMotionTest {
     @Test
     fun floatSpringDurationAtTheVisibilityThresholdIsZero() {
         // visibilityThreshold=1f pitfall regression (IosNavigationMotion.kt:35-40
-        // comment + LiquidGlassApp.kt r37 "pixel-domain spring duration"): a
+        // comment + LiquidGlassApp.kt "pixel-domain spring duration"): a
         // displacement of exactly 1 (0f -> 1f) already sits inside the
         // visibility threshold, so the stock FloatSpringSpec reports a
         // zero-length duration. This is why the transition clock samples
@@ -48,7 +48,7 @@ class IosNavigationMotionTest {
         println("measured spring duration for a 1440px push: " + millis + " ms")
         assertTrue("pixel-domain duration must be positive, got " + durationNanos, durationNanos > 0L)
         assertTrue(
-            "expected the r37 measured ~444-460ms band for 1440px, got " + millis + " ms",
+            "expected the device-measured ~444-460ms band for 1440px, got " + millis + " ms",
             millis in 440.0..465.0
         )
     }

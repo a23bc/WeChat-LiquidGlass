@@ -7,10 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * r38 item 1 group B: ViewGeom's geometry helpers (ViewGeom.kt) -- the JVM
+ * ViewGeom's geometry helpers (ViewGeom.kt) -- the JVM
  * testable subset.
  *
- * SKIP recorded per the round brief ("勿强行 mock 框架"): the tree-walking
+ * SKIP by design: the tree-walking
  * cases (multi-level offset sums, parent-scroll subtraction, cumulative scale
  * across ancestors, non-descendant rejection) need a fabricated View tree, and
  * on the compileSdk 37.1 stub surface View.getLeft/getTop/getParent/

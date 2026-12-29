@@ -5,11 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * r38 item 1 group B: the file-level pure helpers of DropletDragController.kt
+ * the file-level pure helpers of DropletDragController.kt
  * (ported from Glasmio's IosLoupeMotion.kt:26-29/298-388, NavigationTabMotion.kt
  * and GlassBottomBar.kt:588-597). Pure arithmetic -- no framework types, no
  * gesture state machine (that one needs the Choreographer/View stack and is
- * recorded as skipped in the round report).
+ * recorded as skipped).
  */
 class DropletMathTest {
 

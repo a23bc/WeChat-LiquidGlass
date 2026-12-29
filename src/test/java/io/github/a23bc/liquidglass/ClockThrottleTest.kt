@@ -4,11 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * r38 item 1 group B: ClockThrottle's pure timing decision (the wait
+ * ClockThrottle's pure timing decision (the wait
  * computation extracted verbatim from request()). The Handler / Looper /
  * SystemClock plumbing around it cannot run on the JVM (framework singletons,
  * no injected clock/scheduler), so the scheduling itself is recorded as
- * skipped in the round report -- see ClockThrottle.kt's class doc.
+ * skipped -- see ClockThrottle.kt's class doc.
  */
 class ClockThrottleTest {
 

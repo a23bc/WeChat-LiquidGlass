@@ -6,12 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * r38 item 1 group C: the r37 transition gate/scrim truth tables, extracted
+ * the transition gate/scrim truth tables, extracted
  * verbatim from LiquidGlassApp's beginTransition() click handler and the
- * covered-scene painter. Scene codes per consult-r37-code §2.6: 0=off,
+ * covered-scene painter. Scene codes: 0=off,
  * 1=list scene, 2=detail scene; the gate flips push/pop and the retiring
  * sampler resets it to 0 (the sampler coroutine itself needs the Compose
- * frame clock + coroutine scope and is recorded as skipped in the report).
+ * frame clock + coroutine scope and is recorded as skipped).
  */
 class TransitionGateTest {
 
