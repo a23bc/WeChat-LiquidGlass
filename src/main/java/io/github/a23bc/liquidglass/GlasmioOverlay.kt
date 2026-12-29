@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
@@ -31,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -125,6 +128,11 @@ class GlasmioOverlayState {
      *  AndroidComposeView.android.kt:2233-2238) and never re-records. */
     @JvmField val backdropTick = mutableFloatStateOf(0f)
 
+    /** Draw-level re-record tick for the hidden lens source copy: the installer
+     * bumps it when the tab row is rebound (structure refresh / reparent), so the
+     * replay re-captures the fresh row instead of a stale one. */
+    @JvmField val tabRowEpoch = mutableFloatStateOf(0f)
+
     /**
      * The bar surface's rendered layer (spec ownBarBackdrop, GlassBottomBar.kt:436,
      * 1026). The pill composition records it; the droplet composition folds it
@@ -135,6 +143,11 @@ class GlasmioOverlayState {
 
 /** Glasmio bar press puff lift, in dp (NavigationIndicatorGeometry expansion). */
 private const val BAR_LIFT_DP = 14.55f
+
+/** Lens source tab content scale ceiling, demo GlassBottomBar.kt:743-747:
+ * the hidden lens source copy scales lerp(1f, 1.16f, press). The visible side
+ * stays 1f (spec visibleTabContentScale, GlassBottomBar.kt:740-742). */
+private const val LENS_SOURCE_TAB_SCALE = 1.16f
 
 /** Debug: draw conspicuous bar/lens edge outlines + log geometry to measure overhang. */
 private const val DEBUG_EDGE = false
@@ -426,6 +439,62 @@ private fun DrawScope.drawNativePage(
     canvas.restore()
 }
 
+/**
+ * Replays the host's native tab row into the current recording canvas — the
+ * lifted-copy source for the selection lens. Spec GlassBottomBar.kt:1108-1122:
+ * the demo records a second, invisible tab row (alpha 0, recording only) whose
+ * items carry the lens source scale, and feeds it to the lens as liftedContent
+ * (:977). The host's tab content is native views, so the replay re-draws the
+ * row's live views instead of recomposing Compose items.
+ *
+ * <p>Each visible tab is drawn scaled by [scale] around its own centre, the
+ * port of the demo's per-item LocalLiquidTabScale injection
+ * (GlassBottomBar.kt:139, :1273/:1308-1313, :1633-1640). The visible native
+ * bar is never scaled (spec visibleTabContentScale, GlassBottomBar.kt:740-742):
+ * the magnification exists only in this lens source copy.
+ *
+ * <p>The row's live views are handed over through the same ViewGroup.drawChild
+ * trick [Backdrop.draw] uses for pages ([drawChildInto]); the tab row draws
+ * after this overlay (the installer keeps the bar topmost), so the replay
+ * reads the row's current display lists, and fresh glyphs arrive with the
+ * next recording after an invalidation. Coordinates are the row's position
+ * relative to [anchor] (the droplet ComposeView, whose top-left is the hidden
+ * node's recording origin), matching [drawNativePage]'s convention.
+ */
+private fun DrawScope.drawNativeTabReplay(
+    anchor: View,
+    row: ViewGroup?,
+    scale: Float,
+) {
+    val rowView = row ?: return
+    if (rowView.width <= 0 || rowView.height <= 0) return
+    val canvas = drawContext.canvas.nativeCanvas
+    val rowLoc = IntArray(2)
+    val anchorLoc = IntArray(2)
+    rowView.getLocationOnScreen(rowLoc)
+    anchor.getLocationOnScreen(anchorLoc)
+    val dx = (rowLoc[0] - anchorLoc[0]).toFloat()
+    val dy = (rowLoc[1] - anchorLoc[1]).toFloat()
+    for (i in 0 until rowView.childCount) {
+        val tab = rowView.getChildAt(i)
+        if (tab.visibility != View.VISIBLE || tab.width <= 0 || tab.height <= 0) {
+            continue
+        }
+        // Per-item scale around the tab's own centre: the tab keeps its slot
+        // while its content grows, exactly as the demo's per-item
+        // graphicsLayer scale does (GlassBottomBar.kt:1308-1313).
+        val cx = tab.left + tab.width / 2f
+        val cy = tab.top + tab.height / 2f
+        canvas.save()
+        canvas.translate(dx, dy)
+        canvas.translate(cx, cy)
+        canvas.scale(scale, scale)
+        canvas.translate(-cx, -cy)
+        drawChildInto(canvas, rowView, tab)
+        canvas.restore()
+    }
+}
+
 /** The floating pill: Glasmio's navigation glass around the app's own bar. */
 @Composable
 private fun PillGlass(
@@ -605,11 +674,73 @@ private fun DropletGlass(
         // fill the same host bounds, so the recorded layer aligns with this one.
         val barPanel = state.barSurfaceBackdrop.value
         val lensSource = rememberCombinedBackdrop(page, barPanel ?: page)
+        // Spec GlassBottomBar.kt:1108-1122: the hidden lens source copy. The demo
+        // records a second, invisible tab row (alpha 0, recording only,
+        // :1116-1117) whose items carry the lens source scale
+        // lerp(1f, 1.16f, press) (LocalLiquidTabScale :139, :743-747, provided
+        // at :1109-1110) and feeds it to the lens as liftedContent (:977). Here
+        // the tab content is the host's native bar, so [drawNativeTabReplay]
+        // re-draws the row's live views into the recording canvas instead of
+        // recomposing Compose items. The visible side never scales: the native
+        // bar keeps its glyphs at 1f (spec visibleTabContentScale :740-742).
+        val tabsBackdrop = rememberLayerBackdrop()
         // The lens Box must NOT be the composition root: ComposeView measures the
         // root with the host's exact constraints, which overrides .size() and
         // stretches the lens to the whole bar. Wrap it in a filling parent so the
         // inner Box gets loose constraints and its .size() is honoured.
         Box(Modifier.fillMaxSize()) {
+            // Hidden lens source copy: alpha 0 and a recording-only draw pass
+            // (demo GlassBottomBar.kt:855-861, :1116-1117), so nothing of it
+            // reaches the visible layer; the lens samples it as liftedContent.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .alpha(0f)
+                    .graphicsLayer {
+                        // Unconditional draw-scope reads: every press frame
+                        // invalidates this layer — and through it the recording
+                        // below — so the replay re-captures at the current
+                        // scale (spec GlassBottomBar.kt:743-747); the installer
+                        // bumps tabRowEpoch when the row is rebound, so a
+                        // refreshed topology is captured instead of a stale one.
+                        state.pressProgress.value
+                        state.tabRowEpoch.value
+                    }
+                    .then(remember(tabsBackdrop) {
+                        Modifier
+                            .layerBackdrop(tabsBackdrop)
+                            .drawWithContent {
+                                // Recording-only pass (demo GlassBottomBar.kt:
+                                // 855-861): the content is drawn into the
+                                // recording layer, never into the visible one.
+                                if (drawContext.graphicsLayer === tabsBackdrop.graphicsLayer) {
+                                    drawContent()
+                                }
+                            }
+                    }),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            // Unconditional draw-scope reads: the press progress
+                            // and the row-rebind tick are observed here (the
+                            // enclosing graphicsLayer layer wraps this draw), so
+                            // a press frame or a rebound row re-runs the recording.
+                            state.pressProgress.value
+                            state.tabRowEpoch.value
+                            drawNativeTabReplay(
+                                anchor = view,
+                                row = tabs(),
+                                scale = lerp(
+                                    1f,
+                                    LENS_SOURCE_TAB_SCALE,
+                                    state.pressProgress.value.san0(),
+                                ),
+                            )
+                        },
+                )
+            }
             // Resting-size frame pinned to the lens slot; the grown glass inside
             // is centred so it overhangs the bar top+bottom symmetrically.
             Box(
@@ -640,16 +771,14 @@ private fun DropletGlass(
                         // lens over the lifted content when the device supports it,
                         // otherwise a flat 10% black/white tint lerped to the
                         // container. Not a navigationGlassBackground fill.
-                        // The spec lifts tabsBackdrop - the tab row recorded inside
-                        // the glass surface - so at rest the lens is the opaque
-                        // frosted idle body (nativeControlResting: matrix-tinted
-                        // blur, alpha 1) with only glyphs over it. Here the host's
-                        // native bar already sits on top and keeps those glyphs
-                        // crisp, so a lifted copy would double-draw them; lifting
-                        // the whole page instead paints a sharp unwarped window
-                        // through the resting lens (the shader overlays
-                        // liftedContent as-is at rest). No lifted copy: the
-                        // frosted body is the resting material.
+                        // The spec lifts tabsBackdrop - the recorded tab row - and
+                        // the hidden replay copy above feeds it here (spec
+                        // GlassBottomBar.kt:977). Its items carry the lens source
+                        // scale lerp(1f, 1.16f, press) (spec :743-747): at rest
+                        // (press 0) the copy coincides with the native glyphs the
+                        // host bar keeps on top, and a held press grows it to 1.16
+                        // inside the lens. The visible side never scales (spec
+                        // visibleTabContentScale :740-742).
                         .drawPlainBackdrop(
                             backdrop =
                                 if (appearance.usesRefraction) lensSource
@@ -661,7 +790,7 @@ private fun DropletGlass(
                                         style = NativeControlLensStyle.TabBarIndicator,
                                         liftProgress = liftProgress,
                                         isDark = materialContext.isDark,
-                                        liftedContent = null,
+                                        liftedContent = tabsBackdrop,
                                     )
                                 }
                             },

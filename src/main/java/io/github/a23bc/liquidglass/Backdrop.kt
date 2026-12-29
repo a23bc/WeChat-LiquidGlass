@@ -191,3 +191,28 @@ private fun drawChild(): Method? {
     }
     return sDrawChild
 }
+
+/**
+ * Draws [child] into [c] at its layout position, handing over [parent]'s
+ * recorded display list when it is current — the same ViewGroup.drawChild
+ * trick [draw] uses for pages. Falls back to the child's own drawing code,
+ * placed at its layout position, when the reflective path is out of reach.
+ * Used by the hidden lens source replay (GlasmioOverlay.drawNativeTabReplay).
+ */
+internal fun drawChildInto(c: Canvas, parent: ViewGroup, child: View) {
+    val drawChild = drawChild()
+    if (drawChild != null) {
+        try {
+            drawChild.invoke(parent, c, child, parent.drawingTime)
+            return
+        } catch (t: Throwable) {
+            // Not retried: a reflective call that fails once will again.
+            sDrawChild = null
+            LiquidGlassModule.logErr("recorded tab capture failed, redrawing tab", t)
+        }
+    }
+    val save = c.save()
+    c.translate(child.left + child.translationX, child.top + child.translationY)
+    child.draw(c)
+    c.restoreToCount(save)
+}

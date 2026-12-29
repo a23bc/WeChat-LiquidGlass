@@ -1843,6 +1843,10 @@ class LiquidGlassInstaller private constructor() {
 
                 sTabRowRef = WeakReference(tabRow)
                 sTabStructureSignature = tabStructureSignature(tabRow)
+                // The hidden lens source copy re-captures the fresh row: bump its
+                // draw tick so the recording re-binds instead of replaying a stale
+                // capture (spec GlassBottomBar.kt:1108-1122 replay rebinding).
+                sOverlayState?.let { st -> st.tabRowEpoch.value += 1f }
                 sDrag?.setTabRow(tabRow)
 
                 // The next pre-draw runs after the requested layout and snaps the
@@ -2518,9 +2522,10 @@ class LiquidGlassInstaller private constructor() {
 
                 // Pill glass under the app's own bar; the droplet lens on top of
                 // it. The lens samples the page plus the recorded bar surface
-                // (combined backdrop); no separately drawn enlarged copy. Rendered
-                // by Glasmio's navigation glass (pinned release tag) instead of
-                // hand-written AGSL shaders.
+                // (combined backdrop) and lifts a hidden replay copy of the tab
+                // row scaled lerp(1f, 1.16f, press) (spec GlassBottomBar.kt:
+                // 743-747, :1108-1122). Rendered by Glasmio's navigation glass
+                // (pinned release tag) instead of hand-written AGSL shaders.
                 val glass = GlasmioOverlay.attachPill(host, state, { sPagerRef.get() })
                 sGlassRef = WeakReference(glass)
                 // The selection lens (Glasmio indicator): a per-tab capsule under
