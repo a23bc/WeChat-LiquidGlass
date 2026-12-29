@@ -33,7 +33,7 @@ class ClockThrottle(intervalMs: Long, action: Runnable) {
             return
         }
         mPending = true
-        // r38: the wait computation moved verbatim into throttleWaitMs() below
+        // The wait computation moved verbatim into throttleWaitMs() below
         // (pure, unit-testable); the Handler scheduling around it is unchanged.
         val wait = throttleWaitMs(mLastRunMs, mIntervalMs, SystemClock.uptimeMillis())
         mHandler.postDelayed(mRun, wait)

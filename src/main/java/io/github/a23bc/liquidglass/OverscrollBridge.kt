@@ -1,10 +1,9 @@
-// r38 cycle-2 overscroll bridge for the hero card (lead decision D4, spec
-// scratch/r38-glassio-feedback-spec.md §E.1/E.3): verbatim port of the Glasmio 0.1.7
+// Overscroll bridge for the hero card: verbatim port of the Glasmio 0.1.7
 // library physics + the demo's edge-drag counter, because this port has no
 // glasmio-scaffold dependency (the sample page gets its factory from
 // GlasmioNavigationScaffold's GlasmioOverscrollHost; GlasmioOverscrollEffect itself is
 // internal to scaffold and not referenceable). The port is a demo-replica project, so
-// the lead explicitly allowed porting the minimal bridge classes here. Physics
+// the minimal bridge classes are ported here directly. Physics
 // constants are copied verbatim — no invented values.
 //
 // Source lineage (Apache-2.0):

@@ -167,16 +167,16 @@ fun LiquidGlassApp() {
             writeStoredDiffusion(ctx, v)
         }
     }
-    // r37 zero-lag transition state: flipped synchronously inside the click
+    // Zero-lag transition state: flipped synchronously inside the click
     // handlers (same frame as settingsOpen), so scene blocker/scrim attach with
-    // the slide instead of a LaunchedEffect frame or two later (device-verify-r37:
+    // the slide instead of a LaunchedEffect frame or two later (device capture:
     // stray taps at +20ms slipped the lag window and slammed the slider).
     var transitioning by remember { mutableStateOf(false) }
     var coverDir by remember { mutableStateOf(true) }
     var physical by remember { mutableStateOf(0f) }
     var transitionGen by remember { mutableStateOf(0) }
     var physicalJob by remember { mutableStateOf<Job?>(null) }
-    // r37e fix (consult-r37-code §2.6 + Glasmio §3.3-R1): app-level input-block
+    // App-level input-block
     // gate. 0=off, 1=block list scene, 2=block detail scene. Flipped synchronously
     // in the click handler and read inside the pointerInput handler coroutine only
     // (never during composition), so the always-attached blocker swallows stray
@@ -192,8 +192,8 @@ fun LiquidGlassApp() {
         transitionGen = transitionGen + 1
         val gen = transitionGen
         // Explicitly retire the previous sampler: an interrupted transition must
-        // not leave a stale coroutine writing `physical` frames (code-review-r37
-        // observation 3: FIFO write-order reliance made implicit).
+        // not leave a stale coroutine writing `physical` frames; the FIFO
+        // write-order reliance was implicit and needed making explicit.
         physicalJob?.cancel()
         physicalJob = scope.launch {
             val total = IosNavigationFloatSpring.getDurationNanos(0f, screenWidthPx, 0f)
@@ -300,12 +300,12 @@ internal fun iosNavigationPosition(fraction: Float, durationNanos: Long): Float 
 internal fun iosParallaxOffset(widthPixels: Int, density: Float): Int =
     (widthPixels - (widthPixels / density * (1f - IosNavigationParallax)).roundToInt() * density).roundToInt()
 
-/* r38 unit-test extraction: the gate/scrim arithmetic below was moved verbatim
+/* Unit-test extraction: the gate/scrim arithmetic below was moved verbatim
  * out of beginTransition()'s click handler and the covered-scene painter (the
  * call sites now call these functions); only the computation moved, no semantic
  * change. Truth tables covered by TransitionGateTest. */
 
-/** App-level input-block gate (consult-r37-code §2.6): 0=off, push blocks the
+/** App-level input-block gate: 0=off, push blocks the
  *  list scene (1), pop blocks the detail scene (2). */
 internal fun blockDirCode(push: Boolean): Int = if (push) 1 else 2
 
@@ -313,7 +313,7 @@ internal fun blockDirCode(push: Boolean): Int = if (push) 1 else 2
  *  scene is 1; the always-attached blocker fires only when the gate equals it. */
 internal fun sceneBlockCode(open: Boolean): Int = if (open) 2 else 1
 
-/** Covered-scene dim (spec §4): push ramps 0→0.1 with the spring position, pop
+/** Covered-scene dim: push ramps 0→0.1 with the spring position, pop
  *  fades 0.1→0, settled or the top scene is 0 (NavDisplay:473-480). */
 internal fun iosScrimAlpha(open: Boolean, transitioning: Boolean, coverDir: Boolean, physical: Float): Float =
     if (open || !transitioning) 0f
@@ -373,7 +373,7 @@ private fun PageBody(
     val bg = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
     val text = if (dark) Color.White else Color.Black
     val secondary = if (dark) Color(0xFF98989F) else Color(0xFF6E6E73)
-    // r37 port (spec scratch/r37-glassio-transition-spec.md): transitioning /
+    // transitioning /
     // coverDir / physical arrive from LiquidGlassApp's zero-lag transition state
     // (flipped in the click handlers, same frame as settingsOpen); physical is
     // the critical-spring position on the linear transition clock so the dim
@@ -388,8 +388,8 @@ private fun PageBody(
             // 823-824 fadeIn togetherWith fadeOut), header included.
             Crossfade(targetState = tab, label = "tab", modifier = Modifier.weight(1f)) { t ->
                 if (t == Tab.Settings) {
-                    // r37 port: bare AnimatedContent replicating GlasmioNavDisplay's
-                    // scene stack (spec §1-§4): spring slide + parallax, z-index
+                    // Bare AnimatedContent replicating GlasmioNavDisplay's
+                    // scene stack: spring slide + parallax, z-index
                     // +1/-1, per-scene shadow → corner clip → blockInput chain,
                     // dim scrim on the covered (lower-z) list scene only.
                     AnimatedContent(
@@ -408,10 +408,10 @@ private fun PageBody(
                             )
                         },
                     ) { open ->
-                        // Scene Box chain order per spec §1.3: shadow → clip →
+                        // Scene Box chain order: shadow → clip →
                         // blockInput. Shadow and corner clip ride the top (moving)
                         // scene; the input blocker rides the exiting (non-input)
-                        // scene (spec §3.3, allowNavigationMove false: no swipe-back).
+                        // scene (allowNavigationMove false: no swipe-back).
                         val winShape = windowShape()
                         val mySceneCode = sceneBlockCode(open)
                         val shadowModifier =
@@ -428,12 +428,13 @@ private fun PageBody(
                             }
                         val clipModifier =
                             if (transitioning && open) Modifier.clip(SkiaConvexShape(winShape)) else Modifier
-                        // Always-attached blocker (consult-r37-code §2.6): the
+                        // Always-attached blocker: the
                         // exiting scene is already composed before the transition
                         // starts, so a conditional mount would leave a ~0-30ms
-                        // attach/hit-test window for stray taps (device-verify-r37d
-                        // d1e forensics). The gate State is read inside the handler
-                        // coroutine only; commit-at-down matches Glasmio §3.3-R1 (4).
+                        // attach/hit-test window for stray taps (device forensics).
+                        // The gate State is read inside the handler
+                        // coroutine only; commit-at-down matches the Glasmio library's
+                        // gesture behavior.
                         val blockModifier =
                             Modifier.pointerInput(Unit) {
                                 awaitEachGesture {
@@ -452,8 +453,8 @@ private fun PageBody(
                                 // Scene paints its own page background (demo pages
                                 // carry theirs): without this the detail scene's
                                 // transparent head band lets the dimmed covered list
-                                // show through during push (device-verify-r37 head
-                                // grey-band artifact, bisect A/B exonerated clip and
+                                // show through during push (head grey-band artifact,
+                                // bisect A/B exonerated clip and
                                 // shadow).
                                 .background(bg)
                                 .then(shadowModifier)
@@ -499,7 +500,7 @@ private fun PageBody(
                                     }
                                 }
                             }
-                            // Covered-scene dim (spec §4): lower-z (list) scene only;
+                            // Covered-scene dim: lower-z (list) scene only;
                             // spring-position progress keeps it phase-locked with the
                             // slide: push ramps 0→0.1, pop fades 0.1→0, settled 0.
                             val scrimAlpha = iosScrimAlpha(open, transitioning, coverDir, physical)
@@ -546,7 +547,7 @@ private fun HeaderRow(dark: Boolean, settingsOpen: Boolean, sampled: Boolean, on
             // Glass lenses live only in the overlay copy: a GlassSurface inside the
             // host's sampled content draws the recorded backdrop layer whose
             // recording also contains it, which makes hwui recurse forever
-            // (RenderNode::prepareTreeImpl self-cycle). r27's spacer-only sampled
+            // (RenderNode::prepareTreeImpl self-cycle). The spacer-only sampled
             // header is the proven workaround.
             if (!sampled) {
                 GlasmioIconButton(onClick = onBack) {
@@ -588,24 +589,21 @@ private fun HeroBlock(dark: Boolean) {
     val density = LocalDensity.current
     val searchHeight = LocalGlassDimensions.current.iconButtonSize
     val haptic = LocalHapticFeedback.current
-    // r38 cycle-2 (lead ruling (A); spec scratch/r38-glassio-feedback-spec.md §E.1/§E.3):
-    // the article scroll carrier is the demo-literal native two-layer structure — the
+    // The article scroll carrier is the demo-literal native two-layer structure — the
     // host Box owns Modifier.scrollable(state, Vertical, overscrollEffect = bridge,
     // reverseDirection = true) (LiquidGlassDemo.kt:332-337) and the inner Column is the
     // shared-state viewport (.overscroll + .verticalScroll(enabled = false), demo
     // :344/:351), so the native drag detector + foundation fling reproduce the demo
-    // inertia (spec E.1.3/E.1.4). The r38 cycle-1 manual drag/fling loop and its
-    // velocity tracking are deleted. The ruling-(a) inner-driver variant was tried and
-    // rejected by device measurement (enabled scrollable on the inner Column: scroll
-    // translation never rendered + maxValue = Int.MAX_VALUE; wrapper variant identical
-    // — archived in HANDOVER). Control-drag article stillness (r28/r30 user-confirmed
-    // convention) is kept by the consume-style band gate in the observation layer
-    // (host-local 0.78h-0.97h): under the host driver the ancestor scrollable would
-    // otherwise scroll under a control drag (spec E.1.3:655), so the band consumes
-    // moves on the Main pass (r38 cycle-3 F1; the ignoreCardGesture branch keeps
-    // Initial) instead of the cycle-1 own-but-don't-consume band.
-    // The demo's launch fade/peek is still not replayed (grey-block evidence:
-    // scratch/verify_r28 e04-e06).
+    // inertia. The manual drag/fling loop and its velocity tracking are deleted. The
+    // inner-driver variant was tried and rejected by device measurement (enabled
+    // scrollable on the inner Column: scroll translation never rendered + maxValue =
+    // Int.MAX_VALUE; wrapper variant identical). Control-drag article stillness is
+    // kept by the consume-style band gate in the observation layer (host-local
+    // 0.78h-0.97h): under the host driver the ancestor scrollable would otherwise
+    // scroll under a control drag, so the band consumes moves on the Main pass (the
+    // ignoreCardGesture branch keeps Initial) instead of an own-but-don't-consume
+    // band. The demo's launch fade/peek is still not replayed (grey-block evidence
+    // captured on device).
     var bottomOverscrollPx by remember { mutableFloatStateOf(0f) }
     var touchPullPx by remember { mutableFloatStateOf(0f) }
     var isTouchingCard by remember { mutableStateOf(false) }
@@ -718,23 +716,22 @@ private fun HeroBlock(dark: Boolean) {
                     ignoreCardGesture = oakRidgeUnlocked && imageReveal < 1f
                     touchPullPx = 0f
                     isTouchingCard = true
-                    // r38 cycle-3 band gate (lead ruling (A) + F1 rework): under the
-                    // demo-literal host scrollable driver the ancestor scrollable
-                    // would otherwise scroll the article under a control drag (r28/r30
-                    // stillness convention), so a down inside the controls band
-                    // (host-local 0.78h-0.97h, the cycle-1 band) consumes the drag's
-                    // moves. Consumption happens on the Main pass, not Initial: Main
-                    // dispatches child-first, so the overlay control's drag inspector
-                    // (deeper node) processes each move before this layer consumes it
-                    // and the lens stretch stays alive, while the ancestor scrollable
-                    // still skips consumed moves. cycle-2 consumed on Initial, which
-                    // starved the inspector and collapsed the stretch on the first
-                    // consumed move (device criterion: hold-frame capsule diff 20.04 /
-                    // filter-button 56.43 vs in-band drag mid-frame 0.00). The up
-                    // event is never consumed: it would starve the overlay clickable's
-                    // release pass and kill in-band taps (c2 egg jump forensics). The
-                    // slider (a sibling card, outside this host) keeps its own
-                    // horizontal-control gesture and vertical yield.
+                    // Band gate: under the demo-literal host scrollable driver the
+                    // ancestor scrollable would otherwise scroll the article under a
+                    // control drag, so a down inside the controls band (host-local
+                    // 0.78h-0.97h) consumes the drag's moves. Consumption happens on
+                    // the Main pass, not Initial: Main dispatches child-first, so the
+                    // overlay control's drag inspector (deeper node) processes each
+                    // move before this layer consumes it and the lens stretch stays
+                    // alive, while the ancestor scrollable still skips consumed
+                    // moves. Consuming on Initial starves the inspector and collapses
+                    // the stretch on the first consumed move (device criterion:
+                    // hold-frame capsule diff 20.04 / filter-button 56.43 vs in-band
+                    // drag mid-frame 0.00). The up event is never consumed: it would
+                    // starve the overlay clickable's release pass and kill in-band
+                    // taps (device forensics). The slider (a sibling card, outside
+                    // this host) keeps its own horizontal-control gesture and
+                    // vertical yield.
                     val inBand = down.position.y >= size.height * 0.78f && down.position.y <= size.height * 0.97f
                     try {
                         while (currentEvent.changes.any { it.pressed }) {
@@ -760,10 +757,10 @@ private fun HeroBlock(dark: Boolean) {
                 reverseDirection = true,
             ),
         sampledContent = {
-            // The demo hero is Apple's Apple Park photo (Apple terms: not
-            // redistributable); these are our own generated stand-ins
-            // (scratch/make_hero.py, make_hero2.py; the OakRidge reveal image is
-            // scratch/make_clarus.py — original programmatic art, no Apple asset).
+            // Preview images are carried from the upstream public sample repo: the
+            // hero/article images and the OakRidge reveal image are the sample
+            // originals; the programmatic stand-in that once backed the reveal is
+            // retired, its script kept at scratch/tools/make_clarus.py for history.
             Column(
                 Modifier.fillMaxSize()
                     .background(cardBackground)
@@ -819,9 +816,10 @@ private fun HeroBlock(dark: Boolean) {
                     )
                 }
                 // OakRidge reveal image (demo :417-430): unlocked by the bottom pull;
-                // alpha + translationY ride the 420ms reveal tween. The image is our own
-                // programmatic stand-in (scratch/make_clarus.py) — Apple's clarus photo is
-                // not redistributable (spec E.3.7).
+                // alpha + translationY ride the 420ms reveal tween. The image is the
+                // demo's original asset carried with the upstream public sample repo;
+                // the programmatic stand-in it replaced is retired, its script kept at
+                // scratch/tools/make_clarus.py for history.
                 if (oakRidgeUnlocked) {
                     Spacer(Modifier.height(20.dp))
                     Image(
@@ -910,9 +908,9 @@ private fun HeroSection(
     }
 }
 
-// OakRidge easter egg (lead decision D4; demo constants LiquidGlassDemo.kt:75-87,
-// spec scratch/r38-glassio-feedback-spec.md §E.3): pull the article past its bottom
-// edge to reveal the secret letters, then long-pull to unlock the reveal image.
+// OakRidge easter egg (demo constants LiquidGlassDemo.kt:75-87): pull the article
+// past its bottom edge to reveal the secret letters, then long-pull to unlock the
+// reveal image.
 private const val OakRidgeSecret = "Moof!"
 private const val OakRidgeLetterStaggerMillis = 67
 private const val OakRidgeLetterBounceMillis = 680
@@ -1066,10 +1064,10 @@ private fun DiffusionCard(value: Float, onValue: (Float) -> Unit) {
                 // :169-176 direct binding + finished commit): onValueChange passes
                 // through unwrapped; the dwell magnet is library-side Scale.drag
                 // hysteresis and stays untouched. allowsTickValuesOnly=false keeps
-                // r30 track-tap takeover and no value lock; the drag hot path stays
+                // track-tap takeover and no value lock; the drag hot path stays
                 // async (apply()). Note vs HEAD: 0.1.7 under continuouslyUpdates
                 // rests the thumb at the finger position on release (no pull-back),
-                // unlike HEAD's magnet-window snap (c3 REPORT note).
+                // unlike HEAD's magnet-window snap.
                 onValueChange = onValue,
                 onValueChangeFinished = {},
             )
@@ -1185,12 +1183,12 @@ private fun DiffusionSliderRow(
     onValueChangeFinished: () -> Unit,
 ) {
     // Demo stepped styling (LiquidGlassDemo.kt:647-656/671-678): tick dots with
-    // allowsTickValuesOnly=false keep values continuous (no detent lock; r30
+    // allowsTickValuesOnly=false keep values continuous (no detent lock;
     // track-tap takeover survives). Upstream HEAD dropped the 0.5 detent snap
     // wrapper (HEAD LiquidGlassDemo.kt:169-176 direct binding), so onValueChange
     // passes through unwrapped; the near-tick dwell magnet is library-side
     // Scale.drag hysteresis (TrackConfiguration.kt:101-112), identical in demo
-    // and unchanged here (c3 scope: wrapper removal only).
+    // and unchanged here (scope: wrapper removal only).
     val track = remember {
         GlasmioSliderTrackConfiguration(
             ticks = listOf(
@@ -1270,7 +1268,7 @@ private fun readStoredDiffusion(ctx: Context): Float = normalizeGlassDiffusion(
 private fun writeStoredDiffusion(ctx: Context, value: Float) {
     // Demo parity (sample DemoPreferences.kt:31): async apply() — a synchronous
     // commit() on the slider drag hot path stalls the main thread per event and
-    // freezes drag-follow (r38 item6 root cause, consult-r37-glassio).
+    // freezes drag-follow.
     ctx.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().putFloat("glassDiffusion", value).apply()
 }
 

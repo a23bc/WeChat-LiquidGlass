@@ -589,7 +589,7 @@ class DropletDragController(
     }
 
     private fun indexAt(row: ViewGroup, rowX: Float): Int {
-        // r38: the span scan moved verbatim into bandIndexAt() below (pure, unit-
+        // The span scan moved verbatim into bandIndexAt() below (pure, unit-
         // testable); the row is flattened into parallel left/width arrays first.
         val n = row.childCount
         val lefts = FloatArray(n)
