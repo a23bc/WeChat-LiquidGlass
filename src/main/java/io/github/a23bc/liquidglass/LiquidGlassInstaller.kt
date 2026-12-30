@@ -2533,11 +2533,14 @@ class LiquidGlassInstaller private constructor() {
                 val droplet = GlasmioOverlay.attachDroplet(
                         host, state, { sPagerRef.get() }, { sTabRowRef.get() })
                 sDropletRef = WeakReference(droplet)
-                // The app's own bar must be the topmost child so its icons, badges
-                // and labels stay crisp over both glass layers. Glasmio's own
-                // navigation renders the glyphs on top of the material; leaving the
-                // bar under the droplet lens lets the lens's resting frost cover
-                // them into a slab.
+                // At rest the app's own bar stays the topmost child so its icons,
+                // badges and labels remain crisp over both glass layers; under the
+                // droplet lens its resting frost would slab them over. During a
+                // press the drag controller lifts the lens above the bar for the
+                // lift's duration, so the lens' opaque capsule covers the 1f
+                // glyphs beneath it (the demo's indicator z-order,
+                // GlassBottomBar.kt:1168-1188), and the bar returns to the top
+                // slot once the lift settles.
                 val bar = sTabViewRef.get()
                 if (bar != null) {
                     host.bringChildToFront(bar)
@@ -2551,7 +2554,8 @@ class LiquidGlassInstaller private constructor() {
                 host.setClipToPadding(false)
                 val tabRow = sTabRowRef.get()
                 if (tabRow != null) {
-                    val drag = DropletDragController(state, host, tabRow, density)
+                    val drag = DropletDragController(state, host, tabRow, droplet,
+                            bar, density)
                     sDrag = drag
                     host.setDragHandler(drag)
                 }

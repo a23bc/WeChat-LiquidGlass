@@ -39,12 +39,19 @@ class DropletDragController(
     state: GlasmioOverlayState,
     host: View,
     tabRow: ViewGroup?,
+    droplet: View,
+    bar: View?,
     density: Float,
 ) : LiquidGlassHostLayout.DragHandler {
 
     private val mState = state
     private val mHostRef = WeakReference(host)
     private var mTabRowRef: WeakReference<ViewGroup?> = WeakReference(tabRow)
+    /** The lens view and the app's bar. During a press the two trade the
+     *  host's topmost child slot so the lens' opaque capsule covers the bar's
+     *  1f glyphs (the demo's indicator z-order, GlassBottomBar.kt:1168-1188). */
+    private val mDropletRef: WeakReference<View> = WeakReference(droplet)
+    private val mBarRef: WeakReference<View?> = WeakReference(bar)
     private val mTouchSlop = ViewConfiguration.get(host.context).getScaledTouchSlop()
     private val mDensity = density
 
@@ -339,6 +346,10 @@ class DropletDragController(
         mReleaseWasRequested = true
         mLift.target(1f, LENS_LIFT)
         retargetPuff(true)
+        // Scope the press window's z-order to the lens: the demo keeps the
+        // indicator topmost so its opaque capsule covers the 1f glyphs below
+        // (GlassBottomBar.kt:1168-1188); see liftLensOverBar.
+        liftLensOverBar()
         schedule()
     }
 
@@ -348,6 +359,48 @@ class DropletDragController(
         }
         mReleasePending = true
         schedule()
+    }
+
+    /* ---------------- lens z-order ---------------- */
+
+    /**
+     * Moves the lens above the app's bar in the host's child order for the
+     * press window. The demo paints the indicator last (GlassBottomBar.kt:
+     * 1168-1188), so inside the capsule its opaque face hides the 1f glyphs
+     * below and the lifted copy is the only selected content on screen; this
+     * port keeps the bar topmost at rest, so the swap is scoped to the press.
+     * A lens already holding the top slot is left alone.
+     */
+    private fun liftLensOverBar() {
+        val host = mHostRef.get() as? ViewGroup ?: return
+        val droplet = mDropletRef.get() ?: return
+        if (host.childCount == 0
+                || host.getChildAt(host.childCount - 1) === droplet) {
+            return
+        }
+        host.bringChildToFront(droplet)
+    }
+
+    /**
+     * Puts the app's bar back on top once the lift has settled to rest. The
+     * lens' own resting copy then realigns with the native glyphs
+     * (NativeControlLens.kt:930-935), so the swap is seam-free. Driven by the
+     * lift state rather than a latch, and verified against the live child
+     * order: a structure refresh or a hard reset that cancels the press
+     * mid-window still returns the bar to the top slot.
+     */
+    private fun restoreBarZOrder() {
+        if (mReleaseWasRequested || mLift.value > LENS_REST_LIFT) {
+            return
+        }
+        val host = mHostRef.get() as? ViewGroup ?: return
+        val droplet = mDropletRef.get() ?: return
+        val bar = mBarRef.get() ?: return
+        if (host.childCount == 0
+                || host.getChildAt(host.childCount - 1) !== droplet) {
+            return
+        }
+        host.bringChildToFront(bar)
     }
 
     /* ---------------- frame loop ---------------- */
@@ -503,6 +556,10 @@ class DropletDragController(
     /* ---------------- publish ---------------- */
 
     private fun publish() {
+        // The lens z-slot follows the lift state; checking on every publish
+        // also covers the rebind and hard-reset paths, which cancel the press
+        // and republish without running a frame.
+        restoreBarZOrder()
         val row = mTabRowRef.get()
         if (row == null || tabCount(row) == 0) {
             return
@@ -668,6 +725,12 @@ class DropletDragController(
         private val LENS_LIFT = LiquidMenuSpringSpec(1f, 0.25f)
         /** NavigationTabMotion.kt:337: UIKit hang time is a minimum lifted lifetime. */
         private val MINIMUM_LIFT_SECONDS = 0.22f
+
+        /** Lift at or below which the lens reads as at rest: its resting copy
+         *  realigns with the native glyphs, so the bar can reclaim the top
+         *  z-slot without a seam. Mirrors the lift spring's settle tolerance
+         *  (LiquidMenuSpring valueTolerance of mLift). */
+        private val LENS_REST_LIFT = 0.001f
 
         /** One-shot diagnostics for the flex low-pass self-heal. */
         private var sLoggedFlexNaN = false

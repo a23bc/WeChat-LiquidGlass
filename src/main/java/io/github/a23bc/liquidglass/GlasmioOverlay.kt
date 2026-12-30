@@ -77,8 +77,9 @@ private const val SAMPLE_MARGIN_DP = 64
  * is anything visual: the glass pill and the selection droplet are two
  * [ComposeView]s inside [LiquidGlassHostLayout], rendered by Glasmio's
  * navigation-glass material (pinned to its published release tag). The native
- * bar stays on top and fully interactive, so icons, badges, unread counts and
- * long-press menus remain the app's own.
+ * bar stays on top and fully interactive at rest, so icons, badges, unread
+ * counts and long-press menus remain the app's own; a press only lifts the
+ * lens above it for the lift's duration, and touches still reach the bar.
  *
  * <p>[GlasmioOverlayState] is the one bridge: plain snapshot state the Java
  * side writes on the UI thread and the composition reads. Glasmio's backdrop
@@ -185,8 +186,10 @@ object GlasmioOverlay {
     ): ComposeView {
         val view = ComposeView(host.context)
         // Added last, but the installer lifts the app's bar back to the top so
-        // the lens sits under the glyphs: the lens refracts the live page and
-        // the app's own icons/labels stay crisp on top, as in Glasmio.
+        // the lens sits under the glyphs at rest: the lens refracts the live
+        // page and the app's own icons/labels stay crisp on top. During a press
+        // the drag controller swaps the lens back above the bar so its opaque
+        // capsule covers the 1f glyphs (demo GlassBottomBar.kt:1168-1188).
         host.addView(view, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT))
@@ -585,8 +588,10 @@ private fun PillGlass(
  * the bar's 50dp item height (GlassBottomBar.kt itemHeight = 58dp surface
  * minus 2x4dp inset) with the refraction band faded in by press progress. The
  * lens refracts the bar panel recorded over the live page (spec sourceBackdrop,
- * GlassBottomBar.kt:438-441); the app's own glyphs stay on top, as in Glasmio's
- * tab bar. Position is fed in from the Java springs.
+ * GlassBottomBar.kt:438-441). At rest the app's own glyphs stay on top; during
+ * a press the drag controller lifts this lens above the bar so its opaque
+ * capsule covers them, as the demo's indicator does (last child,
+ * GlassBottomBar.kt:1168-1188). Position is fed in from the Java springs.
  */
 @Composable
 private fun DropletGlass(
