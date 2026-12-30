@@ -530,6 +530,15 @@ class LiquidGlassInstaller private constructor() {
                 LiquidGlassModule.logErr("could not remove all stock tab chrome", t)
             }
 
+            // The label size is cosmetic in the same sense: it lives on the
+            // host's own TextViews, and a host that refuses the change keeps
+            // its stock labels rather than losing the bar.
+            try {
+                applySpecTabLabelTreatment(tabRow)
+            } catch (t: Throwable) {
+                LiquidGlassModule.logErr("could not apply the spec tab label treatment", t)
+            }
+
             // QQ is the one host where the inset counts without us growing the
             // window: extendUnderNavBar bails out there on purpose (see it for
             // why), but QQ already lays its own decor out edge to edge, so the
@@ -667,6 +676,7 @@ class LiquidGlassInstaller private constructor() {
                     return
                 }
                 applyQqIconOnlyAlignment(mRow, false, density)
+                restoreQqLabelTopAnchor(mRow)
                 mRow.setPadding(mRowPadding[0], mRowPadding[1],
                         mRowPadding[2], mRowPadding[3])
                 for (i in mTabs.indices) {
@@ -1269,6 +1279,9 @@ class LiquidGlassInstaller private constructor() {
         /** Saved host translation while QQ's title-less layout is active. */
         private const val ICON_ONLY_TRANSLATION_TAG_KEY = 0x7F5A0003
 
+        /** Saved label vertical anchor while QQ's top-anchored label pass is active. */
+        private const val QQ_LABEL_ANCHOR_TAG_KEY = 0x7F5A0004
+
         /**
          * Finds QQ's real tab title, excluding unread badges.
          *
@@ -1314,6 +1327,84 @@ class LiquidGlassInstaller private constructor() {
             }
             val lp = title.getLayoutParams()
             return lp == null || (lp.width != 0 && lp.height != 0)
+        }
+
+        /**
+         * The spec size for the hosts' native tab labels, in sp.
+         *
+         * <p>Glasmio's navigation label style is 10.sp (GlassBottomBar.kt:
+         * 252-258). Both hosts ship their labels one step larger natively —
+         * measured 43px, about 10.75-11sp at 640dpi — and the droplet lens
+         * magnifies the recorded bar 1.16 while pressed, which lands the
+         * magnified label near 12.5sp, visibly larger than the demo's own.
+         * At the spec size the magnified label measures about 11.6sp, level
+         * with the demo. sp, not px, so the user's font scale still applies.
+         */
+        private const val TAB_LABEL_SIZE_SP = 10f
+
+        /**
+         * Sets every visible tab label in the row to the spec size.
+         *
+         * <p>Both hosts' labels are ordinary TextViews — WeChat's is the icon
+         * column's lower child, QQ's the QUIBlendTextView each tab carries —
+         * so setTextSize is safe on both; neither draws its label by hand.
+         * A candidate is recognised the way the theme probe recognises a
+         * label: visible, carrying text, and not an unread badge — badges
+         * paint a background drawable while plain labels do not, badge-named
+         * classes are rejected outright, and a view the host tagged with its
+         * title (QQ's labels) counts even when the skin engine gives it a
+         * background.
+         *
+         * <p>The hosts own these views and can re-apply their own size at any
+         * time, so the pass re-runs on every selection change and after the
+         * QQ topology refresh rebinds the row; the size compare keeps a
+         * converged bar from requesting layout. A label the spec size never
+         * reached would otherwise be magnified by the lens at the stock size.
+         */
+        private fun applySpecTabLabelSize(tabRow: ViewGroup?) {
+            if (tabRow == null) {
+                return
+            }
+            val targetPx = TAB_LABEL_SIZE_SP *
+                    tabRow.getResources().getDisplayMetrics().scaledDensity
+            for (i in 0 until tabRow.getChildCount()) {
+                val tab = tabRow.getChildAt(i)
+                if (tab.getVisibility() != View.GONE) {
+                    resizeTabLabels(tab, targetPx)
+                }
+            }
+        }
+
+        /** Resizes every label candidate under {@code v}, depth first. */
+        private fun resizeTabLabels(v: View, targetPx: Float) {
+            if (v is android.widget.TextView && isTabLabelCandidate(v)) {
+                if (abs(v.getTextSize() - targetPx) >= 0.5f) {
+                    val before = v.getTextSize()
+                    v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
+                            TAB_LABEL_SIZE_SP)
+                    LiquidGlassModule.log(android.util.Log.INFO,
+                            "tab label resized to spec: " + v.javaClass.getName()
+                                    + " " + before + "px -> " + targetPx + "px")
+                }
+            }
+            if (v is ViewGroup) {
+                val group = v
+                for (i in 0 until group.getChildCount()) {
+                    resizeTabLabels(group.getChildAt(i), targetPx)
+                }
+            }
+        }
+
+        /** Whether {@code v} is a tab label rather than a badge or a red dot. */
+        private fun isTabLabelCandidate(v: android.widget.TextView): Boolean {
+            val name = v.javaClass.getName()
+            val text = v.getText()
+            return v.getVisibility() == View.VISIBLE
+                    && text != null && text.toString().trim().length > 0
+                    && !name.contains("Badge") && !name.contains("RedTouch")
+                    && (v.getBackground() == null
+                    || v.getTag() is CharSequence
+                    || name.contains("BlendTextView"))
         }
 
         /** Finds the app-owned icon view inside one tab. */
@@ -1411,6 +1502,101 @@ class LiquidGlassInstaller private constructor() {
                 if (tab.getVisibility() != View.GONE) {
                     alignQqIconOnlyContent(tab, iconOnly, offset)
                 }
+            }
+        }
+
+        /**
+         * Label size and vertical anchor as one treatment.
+         *
+         * <p>The two always travel together — initial install, topology
+         * rebind and every selection change replay both — because the
+         * anchor is what keeps the icon-label distance constant once the
+         * size pass has changed how tall the label is. Splitting them
+         * would let one replay without the other and reopen the gap.
+         */
+        private fun applySpecTabLabelTreatment(tabRow: ViewGroup?) {
+            applySpecTabLabelSize(tabRow)
+            applyQqLabelTopAnchor(tabRow)
+        }
+
+        /**
+         * Re-anchors QQ's tab labels from the column bottom to a fixed
+         * depth below the icon, so the icon-label distance stops tracking
+         * the label height. See [QqTabLabelAnchor] for the geometry, the
+         * conversion and why the depth is a dp figure.
+         *
+         * <p>QQ-only by construction: WeChat already stacks its icon and
+         * label contiguously, so its labels are never touched. An
+         * icon-only row is skipped as well — there the title carries
+         * zeroed dimensions and there is nothing to anchor.
+         */
+        private fun applyQqLabelTopAnchor(tabRow: ViewGroup?) {
+            if (tabRow == null) {
+                return
+            }
+            if (LiquidGlassModule.app() != HostApp.QQ) {
+                return
+            }
+            if (isQqIconOnlyRow(tabRow)) {
+                return
+            }
+            val density = tabRow.getResources().getDisplayMetrics().density
+            val anchorPx = QqTabLabelAnchor.anchorPx(density)
+            for (i in 0 until tabRow.getChildCount()) {
+                val tab = tabRow.getChildAt(i)
+                if (tab.getVisibility() != View.GONE) {
+                    anchorQqTabLabel(tab, anchorPx)
+                }
+            }
+        }
+
+        /**
+         * Converts one tab's label to the top anchor, or leaves it exactly
+         * as the host shaped it.
+         *
+         * <p>The original anchor state is snapshotted into the view tag on
+         * the first conversion, so the pass is reversible and never
+         * re-saves over its own output. A label that is not bottom-anchored
+         * — an anchoring this pass does not understand — is left alone, and
+         * a converged label costs one read and no layout request.
+         */
+        private fun anchorQqTabLabel(tab: View, anchorPx: Int) {
+            val title = findTabTitle(tab)
+            if (title == null || !hasUsableTabTitle(tab)) {
+                // The icon-only state zeroes the title's dimensions;
+                // there is no live label to anchor.
+                return
+            }
+            val lp = title.getLayoutParams()
+                    as? android.widget.RelativeLayout.LayoutParams ?: return
+            if (title.getTag(QQ_LABEL_ANCHOR_TAG_KEY) == null) {
+                if (!QqTabLabelAnchor.isBottomAnchored(lp)) {
+                    return
+                }
+                title.setTag(QQ_LABEL_ANCHOR_TAG_KEY, QqTabLabelAnchor.Snapshot(lp))
+            }
+            if (QqTabLabelAnchor.convertToTopAnchor(lp, anchorPx)) {
+                title.setLayoutParams(lp)
+                title.requestLayout()
+            }
+        }
+
+        /** Puts every converted label back on the anchor the host gave it. */
+        private fun restoreQqLabelTopAnchor(tabRow: ViewGroup) {
+            for (i in 0 until tabRow.getChildCount()) {
+                val tab = tabRow.getChildAt(i)
+                if (tab.getVisibility() == View.GONE) {
+                    continue
+                }
+                val title = findTabTitle(tab) ?: continue
+                val saved = title.getTag(QQ_LABEL_ANCHOR_TAG_KEY)
+                        as? QqTabLabelAnchor.Snapshot ?: continue
+                val lp = title.getLayoutParams()
+                        as? android.widget.RelativeLayout.LayoutParams ?: continue
+                saved.restore(lp)
+                title.setTag(QQ_LABEL_ANCHOR_TAG_KEY, null)
+                title.setLayoutParams(lp)
+                title.requestLayout()
             }
         }
 
@@ -1860,6 +2046,15 @@ class LiquidGlassInstaller private constructor() {
                                 + " children=" + tabRow.getChildCount()
                                 + " hostWidth=" + (if (lp == null) 0 else lp.width)
                                 + " barHeight=" + sBarHeight)
+                // Fresh Material TabViews carry their own label size and
+                // anchor with them; re-apply the spec treatment the way
+                // the initial install does, in its own guard so a refusal
+                // cannot cost the rebind.
+                try {
+                    applySpecTabLabelTreatment(tabRow)
+                } catch (t: Throwable) {
+                    LiquidGlassModule.logErr("spec tab label treatment not re-applied", t)
+                }
             } catch (t: Throwable) {
                 LiquidGlassModule.logErr("tab structure refresh failed", t)
             } finally {
@@ -1952,6 +2147,11 @@ class LiquidGlassInstaller private constructor() {
                         if (pgr != null) {
                             pgr.post { extendPagesToBottom(pgr) }
                         }
+                        // The hosts own these TextViews and may re-apply
+                        // their own size and anchor between switches; the
+                        // passes are converged-guarded, so a stable bar
+                        // costs one walk of the row and nothing else.
+                        applySpecTabLabelTreatment(tabRow)
                     }
                 } catch (ignored: Throwable) {
                 }
