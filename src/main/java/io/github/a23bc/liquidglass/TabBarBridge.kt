@@ -463,8 +463,31 @@ class TabBarBridge private constructor() {
                                 return chain.proceed() // the pager's own no-op
                             }
                             // This call is the live intent: whatever an earlier jump was
-                            // still holding back ends here.
+                            // still holding back ends here. Whether this call may ride
+                            // the app's own hard cut through depends on how soon after
+                            // the previous jump was armed it arrives. Requests arriving
+                            // back to back at machine speed are the app's own doing and
+                            // the pager cannot merge them with a slide under way; a human
+                            // tapping tabs leaves gaps of hundreds of milliseconds and
+                            // is an ordinary tap that takes the smooth rewrite back.
+                            val nowMs = android.os.SystemClock.uptimeMillis()
+                            val hadInFlightJump = sJumpTarget >= 0
+                                    && nowMs - sJumpArmMs <= HARD_CUT_WINDOW_MS
                             sJumpTarget = -1
+                            if (hadInFlightJump) {
+                                // A slide of ours is still running and the app now asks
+                                // for a different page. Rewriting this call to a slide as
+                                // well would start a second scroll on top of the first,
+                                // and the pager cannot reconcile two overlapping scrolls:
+                                // it ends the second one early and leaves the rendered
+                                // page behind the page the pager state has already moved
+                                // to. Handing the app's own hard cut through instead cancels
+                                // the slide under way and lands on the page it asked for,
+                                // which is the outcome the app wanted.
+                                LiquidGlassModule.log(android.util.Log.INFO,
+                                        "hard cut to " + target + "; a slide was still running")
+                                return chain.proceed()
+                            }
                             if (distance > 1) {
                                 // Only if the host can be kept from seeing the pages the
                                 // slide passes over; otherwise its own hard cut.
@@ -480,9 +503,10 @@ class TabBarBridge private constructor() {
                                     }
                                     return chain.proceed()
                                 }
+                                val armedAtMs = android.os.SystemClock.uptimeMillis()
                                 sJumpTarget = target
-                                sJumpDeadlineMs = android.os.SystemClock.uptimeMillis()
-                                        + JUMP_WINDOW_MS
+                                sJumpDeadlineMs = armedAtMs + JUMP_WINDOW_MS
+                                sJumpArmMs = armedAtMs
                                 LiquidGlassModule.log(android.util.Log.INFO,
                                         "sliding " + current + " -> " + target
                                                 + " with the settled pages held back")
@@ -708,12 +732,32 @@ private var sJumpTarget = -1
 @Volatile
 private var sJumpDeadlineMs: Long = 0
 /**
+ * Uptime millis at which {@link #sJumpTarget} was armed: the start of
+ * the window in which the next jump request may take the app's own hard
+ * cut through ({@link #HARD_CUT_WINDOW_MS}).
+ */
+@Volatile
+private var sJumpArmMs: Long = 0
+/**
  * How long a rewritten scroll may keep the filter open. The pager caps its
  * own animation at 600ms and the settle that follows is a frame or two
  * behind that; this only has to outlast it, and to be short enough that an
  * interrupted slide cannot leave the filter armed.
  */
 private const val JUMP_WINDOW_MS = 800L
+/**
+ * How soon after a jump is armed the next jump request may arrive and
+ * still take the app's own hard cut through instead of the smooth
+ * rewrite. Back-to-back tab requests come at two distinct speeds: a
+ * host's return path fires its pair at machine speed (measured 4-28ms
+ * apart), while a human tapping tabs in rapid succession leaves gaps of
+ * a couple of hundred milliseconds (a fast double tap measured 217ms
+ * apart). This window sits between the two speeds so only the machine
+ * pair rides the hard cut. It is independent of JUMP_WINDOW_MS above,
+ * which bounds how long intermediate settles stay withheld and has no
+ * say in this decision.
+ */
+private const val HARD_CUT_WINDOW_MS = 80L
 /** Listener classes already carrying the filter. */
 private val sFilteredListeners = HashSet<Class<*>>()
 private var sFilterLogged = false
