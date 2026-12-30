@@ -870,8 +870,8 @@ class LiquidGlassInstaller private constructor() {
             }
             root.getLocationOnScreen(sLoc)
             val density = anchor.getResources().getDisplayMetrics().density
-            val reserve = (sLoc[1] + root.getHeight()) - pillTop
-                    + LAST_ROW_GAP_DP * density
+            val reserve = (sLoc[1] + root.getHeight()) - pillTop +
+                    LAST_ROW_GAP_DP * density
             return if (reserve > 0f) reserve.roundToInt() else 0
         }
 
@@ -2492,8 +2492,8 @@ class LiquidGlassInstaller private constructor() {
             }
             val lp = raw
             val density = host.getResources().getDisplayMetrics().density
-            val desired = (density * GlassConfig.barOffsetDp).roundToInt()
-                    - host.shadowPad() + max(0, inset)
+            val desired = (density * GlassConfig.barOffsetDp).roundToInt() -
+                    host.shadowPad() + max(0, inset)
             if (lp.bottomMargin == desired) {
                 return
             }
